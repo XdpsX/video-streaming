@@ -2,7 +2,7 @@
 
 Dự án VOD local để học backend, hệ thống phân tán và media streaming qua triển khai/thử nghiệm lỗi. Backend đã chốt **Node.js + TypeScript + Express**, frontend đã chốt **React + TypeScript + Vite**; PostgreSQL cho metadata/job, SeaweedFS cho storage local đã kiểm chứng, FFmpeg/HLS/hls.js cho media.
 
-**Hiện trạng:** Môi trường và storage local đã được nghiệm thu; database admission chưa đạt vì review tìm thấy claim job không có reservation và lỗi rollback migration. Ba test ban đầu pass nhưng chưa bắt được hai lỗi này. Xem [bằng chứng storage](docs/05-implementation/experiments/local-runtime-and-storage.md), [lần chạy PostgreSQL ban đầu](docs/05-implementation/experiments/database-admission.md), [review](docs/05-implementation/experiments/database-admission-review.md) và [tiến độ](docs/05-implementation/progress.md). Tiếp theo là sửa việc nhận job không có reservation và rollback migration, rồi review trước khi triển khai upload.
+**Hiện trạng:** Môi trường và storage local đã được nghiệm thu. Hai lỗi database admission đã được sửa và suite PostgreSQL cô lập đạt 5/5; đang chờ review độc lập trước khi bắt đầu upload. Xem [bằng chứng storage](docs/05-implementation/experiments/local-runtime-and-storage.md), [lần chạy PostgreSQL ban đầu](docs/05-implementation/experiments/database-admission.md), [review và bằng chứng sửa lỗi](docs/05-implementation/experiments/database-admission-corrections.md) và [tiến độ](docs/05-implementation/progress.md).
 
 ## Bắt đầu đọc
 
@@ -20,7 +20,7 @@ Tối đa hai tuần; máy RAM 16 GB, khoảng 100 GB đĩa, Docker/WSL2; không
 
 ## Chạy môi trường local
 
-Đọc [runbook](docs/05-implementation/runbook.md) để dựng và kiểm chứng môi trường. Môi trường/storage đã đạt; xử lý các finding database trước khi bắt đầu upload theo [kế hoạch](docs/05-implementation/implementation-plan.vi.md).
+Đọc [runbook](docs/05-implementation/runbook.md) để dựng và kiểm chứng môi trường. Môi trường/storage đã đạt; chờ review độc lập database admission trước khi bắt đầu upload theo [kế hoạch](docs/05-implementation/implementation-plan.vi.md).
 
 ## Tổ chức repository
 

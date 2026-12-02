@@ -1,6 +1,6 @@
 # Lựa chọn công nghệ cho bản triển khai đầu tiên
 
-**Trạng thái:** Node.js + TypeScript + Express là baseline backend đã chốt (ADR-013); React + TypeScript + Vite là baseline frontend đã chốt (ADR-016). Pin runtime, storage và thư viện database đã cố định. Môi trường/storage đã nghiệm thu theo bằng chứng; database admission còn hai finding review chưa xử lý. Kiểm chứng tích hợp rộng và benchmark vẫn còn thiếu.
+**Trạng thái:** Node.js + TypeScript + Express là baseline backend đã chốt (ADR-013); React + TypeScript + Vite là baseline frontend đã chốt (ADR-016). Pin runtime, storage và thư viện database đã cố định. Môi trường/storage đã nghiệm thu; sửa đổi database admission đạt suite hồi quy trong schema cô lập và đang chờ review độc lập. Kiểm chứng tích hợp rộng và benchmark vẫn còn thiếu.
 
 [Thiết kế](../02-design/system-design.vi.md) · [API](../02-design/api-contract.vi.md) · [Nhật ký quyết định](technical-decisions.vi.md) · [Bản tiếng Anh](technology-selection.md).
 
@@ -96,7 +96,7 @@ Không cài toàn bộ tool trực tiếp vào Windows nếu container có thể
 ## 6. Cửa kiểm chứng trước khi coi baseline là hoạt động
 
 1. Pin phiên bản ổn định được hỗ trợ và ghi đúng runtime/image. Môi trường local, readiness PostgreSQL và storage browser spike đã đạt theo runbook/evidence.
-2. Sửa finding database: atomic reject claim khi không có reservation; sửa migration rollback; kiểm tra up/rollback/up và regression test trên schema PostgreSQL thật được cô lập.
+2. Review độc lập sửa đổi database: từ chối claim không có reservation theo cách atomic; rollback migration an toàn; xác nhận up/rollback/up và test hồi quy trên schema PostgreSQL thật được cô lập.
 3. Trước media implementation, kiểm tra fixture ngắn có/không audio, hai mức, HLS/Chrome, seek/throttling và đo tài nguyên/cấu hình encoder.
 4. Sau khi database gate đạt, dựng luồng upload → job → playback và kiểm chứng dần recovery/race/cleanup.
 

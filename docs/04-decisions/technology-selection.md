@@ -1,6 +1,6 @@
 # Technology Selection for the Initial Implementation
 
-**Status:** Node.js + TypeScript + Express is the accepted backend baseline (ADR-013); React + TypeScript + Vite is the accepted frontend baseline (ADR-016). Runtime, database and storage versions are pinned. Environment/storage acceptance is recorded; database admission still has two unresolved review findings. Broad integration validation and benchmarks remain incomplete.
+**Status:** Node.js + TypeScript + Express is the accepted backend baseline (ADR-013); React + TypeScript + Vite is the accepted frontend baseline (ADR-016). Runtime, database and storage versions are pinned. Environment/storage acceptance is recorded; database admission corrections pass the isolated regression suite and await independent review. Broad integration validation and benchmarks remain incomplete.
 
 [Design](../02-design/system-design.md) · [API](../02-design/api-contract.md) · [Decisions](technical-decisions.md) · [Vietnamese version](technology-selection.vi.md).
 
@@ -96,7 +96,7 @@ Prefer containers over installing every tool directly into Windows. The local Co
 ## 6. Verification gates
 
 1. Pin supported stable versions and record exact runtime/image versions. Local environment, PostgreSQL readiness and browser storage checks are recorded as passed; see the runbook and experiment evidence.
-2. Resolve the database review findings: reject claim without reservation atomically; fix migration rollback; verify up/rollback/up and regression tests against an isolated real PostgreSQL schema.
+2. Independently review the database corrections: reject claim without reservation atomically; safely roll back the migration; confirm up/rollback/up and regression tests against an isolated real PostgreSQL schema.
 3. Before media implementation, test short audio/silent fixtures, two levels, HLS/Chrome, seeking/throttling and measured resources/encoder settings.
 4. After the database gate passes, build upload → job → playback and incrementally verify recovery/races/cleanup.
 

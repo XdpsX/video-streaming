@@ -3,8 +3,8 @@
 | Area | Status | Evidence / next action |
 |---|---|---|
 | Local environment and storage | Accepted | [Runbook](runbook.md) · [Storage experiment](experiments/local-runtime-and-storage.md) |
-| Database admission | Needs correction; M1 incomplete | [Initial run](experiments/database-admission.md) · [Independent findings](experiments/database-admission-review.md) · [Current assignment](implementation-handoff.md) |
-| Upload and resume | Not started | Begins after database findings are fixed and reviewed |
+| Database admission | Two corrections accepted after independent review; fixture naming cleanup completed | [Initial run](experiments/database-admission.md) · [Review findings](experiments/database-admission-review.md) · [Correction evidence and independent review](experiments/database-admission-corrections.md) |
+| Upload and resume | Not started | Database correction gate passed; prepare the next bounded implementation handoff |
 | Worker, media processing and playback | Not started | See [implementation plan](implementation-plan.md) |
 | Final acceptance | Not started | See requirements and per-milestone gates in the [plan](implementation-plan.md) |
 

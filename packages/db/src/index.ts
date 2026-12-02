@@ -232,8 +232,8 @@ export async function claimNextQueuedJob(
     const releasedReservation = await transaction('capacity_tokens')
       .where({ holder_type: 'job', holder_id: job.id })
       .update({ holder_type: null, holder_id: null, reserved_at: null });
-    if (changedJob !== 1 || changedVideo !== 1 || changedSlot !== 1 || releasedReservation > 1) {
-      throw new AdmissionInvariantError('Job, video, and execution slot must claim atomically.');
+    if (changedJob !== 1 || changedVideo !== 1 || changedSlot !== 1 || releasedReservation !== 1) {
+      throw new AdmissionInvariantError('Job, video, execution slot, and waiting reservation must claim atomically.');
     }
 
     return {

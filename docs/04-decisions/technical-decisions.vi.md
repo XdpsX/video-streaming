@@ -24,12 +24,12 @@ Agent chịu trách nhiệm nghiên cứu, đề xuất, triển khai và kiểm
 | ADR-001 | Xử lý video bất đồng bộ | Đã chốt hướng |
 | ADR-002 | Direct upload kết hợp multipart và resume | Đã chốt hướng |
 | ADR-003 | SeaweedFS một node cho storage local | Chấp nhận với cấu hình đã thử; hành vi storage khác còn chưa kiểm chứng |
-| ADR-004 | Bảng job PostgreSQL so với broker riêng | Chọn cho thiết kế ban đầu; admission database còn cần sửa |
+| ADR-004 | Bảng job PostgreSQL so với broker riêng | Đã chọn; sửa đổi admission đạt test hồi quy, chờ review độc lập |
 | ADR-005 | Chuẩn bị nhiều mức chất lượng và phát ABR | Đã chốt hành vi; công cụ/giao thức còn mở |
 | ADR-006 | FFmpeg/ffprobe cho xử lý và kiểm tra media | Chọn làm công cụ ban đầu; chưa triển khai |
 | ADR-007 | HLS và hls.js cho playback MVP | Chọn làm thiết kế ban đầu; chưa triển khai |
 | ADR-008 | Backend có module và worker riêng; chưa tách microservices | Đã chốt hướng kiến trúc |
-| ADR-009 | Đặt chỗ trước cho upload và giữ slot khi retry | Đã chọn thiết kế; invariant claim cần sửa |
+| ADR-009 | Đặt chỗ trước cho upload và giữ slot khi retry | Đã chọn; sửa đổi claim đạt test hồi quy, chờ review độc lập |
 | ADR-010 | Tách video, phiên upload, job và attempt | Đã chốt hướng mô hình dữ liệu |
 | ADR-011 | HTTP/JSON, polling và thao tác ghi có thể gọi lại an toàn | Đã chốt hướng API; route chưa triển khai |
 | ADR-012 | Baseline Python/FastAPI, PostgreSQL và bộ công nghệ triển khai | Được thay thế bởi ADR-013; giữ lý do lịch sử |
@@ -88,7 +88,7 @@ Các mục giữ lại phương án và quyết định qua thời gian. ADR-012
 
 **Phương án đã cân nhắc:** bảng job trong PostgreSQL; RabbitMQ + database; SQS + database.
 
-**Quyết định và lý do:** metadata và job trong cùng PostgreSQL, worker riêng, nhằm giảm số dịch vụ và ghi video/job trong cùng transaction. Giới hạn hai tuần và tải local nhỏ là cơ sở của lựa chọn. Baseline vật lý đã có nhưng review tìm thấy lỗi cần sửa trước khi chấp nhận database admission.
+**Quyết định và lý do:** metadata và job trong cùng PostgreSQL, worker riêng, nhằm giảm số dịch vụ và ghi video/job trong cùng transaction. Giới hạn hai tuần và tải local nhỏ là cơ sở của lựa chọn. Sửa đổi admission hiện đã đạt test hồi quy PostgreSQL trong schema cô lập; cần review độc lập trước khi chấp nhận.
 
 **Vì sao chưa ưu tiên broker riêng:** thêm cấu hình, kiểm chứng và khoảng hở giữa ghi database với gửi message; có thể phải dùng outbox. Broker vẫn hữu ích nếu mục tiêu chuyển sang học messaging hoặc yêu cầu giao nhận phức tạp hơn.
 

@@ -6,6 +6,8 @@ Date: 2026-12-02, Asia/Bangkok. Reviewed revision: `8a02489`; working tree was c
 
 Fix job claims without reservations and migration rollback before implementing upload. Passing the original three tests does not cover the two reproduced failures below. Previously accepted local environment/storage checks remain unchanged.
 
+The implementer has added regression coverage and fixes; see [correction evidence](database-admission-corrections.md). The isolated PostgreSQL suite passes, but independent review is still pending, so database admission is not yet accepted.
+
 ### 1. Claim accepts a queued job without a reservation
 
 In `packages/db/src/index.ts`, `claimNextQueuedJob` accepts `releasedReservation === 0`; its invariant only rejects values greater than one. The design requires a waiting-token to execution-slot transfer in the same transaction.

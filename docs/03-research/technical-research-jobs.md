@@ -2,7 +2,7 @@
 
 **Documentation checked:** 2026-12-01.
 
-**Status:** This document preserves queue design research. PostgreSQL/Knex is the selected implementation baseline and the schema/admission services exist. Initial PostgreSQL tests ran, but independent review found two correctness defects; worker execution, lease recovery and media processing remain unimplemented. See [initial database evidence](../05-implementation/experiments/database-admission.md) and [review findings](../05-implementation/experiments/database-admission-review.md).
+**Status:** This document preserves queue design research. PostgreSQL/Knex is the selected implementation baseline and the schema/admission services exist. Regression fixes for the two reviewed defects pass on isolated PostgreSQL; independent review is pending. Worker execution, lease recovery and media processing remain unimplemented. See [initial database evidence](../05-implementation/experiments/database-admission.md), [original findings](../05-implementation/experiments/database-admission-review.md) and [correction evidence](../05-implementation/experiments/database-admission-corrections.md).
 
 Related: [FR-03, FR-06 through FR-09](../01-context/requirements-and-constraints.md), [upload flow](technical-research-upload.md). [Vietnamese version](technical-research-jobs.vi.md).
 
@@ -28,7 +28,7 @@ SQS hides in-flight messages and allows visibility extension, but standard queue
 
 With a separate broker, transactional outbox is one option for the database/message dual-write gap; retransmission still needs idempotency. [Transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
 
-**Recommendation:** PostgreSQL job tables and a separate worker process for the two-week MVP. This remains a work queue, with application-managed state and recovery. Keep RabbitMQ/SQS and outbox in the trade-off analysis rather than implementing another broker now. This is a scope-based assessment, not a benchmark result. Correctness is not established until the current review findings are fixed.
+**Recommendation:** PostgreSQL job tables and a separate worker process for the two-week MVP. This remains a work queue, with application-managed state and recovery. Keep RabbitMQ/SQS and outbox in the trade-off analysis rather than implementing another broker now. This is a scope-based assessment, not a benchmark result. Admission correctness has implementer regression evidence and awaits independent review.
 
 ## 3. Proposed processing flow
 
@@ -65,4 +65,4 @@ Do not promise strict FIFO or exactly-once execution. Aim for bounded retries an
 | Concurrent upload completion near capacity | Admission/queue limits hold without losing accepted work |
 | Cleanup during execution | Active/published output and sources needed for retry remain intact |
 
-**Current evidence:** queue research informed the PostgreSQL/Knex baseline. Real PostgreSQL admission tests ran, but review reproduced an invalid claim and migration rollback failure. No worker claim loop, lease heartbeat, retry recovery or transcoding behavior has been implemented or tested. The next implementation gate is to resolve the database findings; see [progress](../05-implementation/progress.md).
+**Current evidence:** queue research informed the PostgreSQL/Knex baseline. The unreserved-claim and migration-rollback corrections pass isolated real-PostgreSQL regression tests and await independent review. No worker claim loop, lease heartbeat, retry recovery or transcoding behavior has been implemented or tested. The next implementation gate is independent review; see [progress](../05-implementation/progress.md).

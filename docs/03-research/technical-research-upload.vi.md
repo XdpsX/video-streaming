@@ -34,7 +34,7 @@ Luồng nghiên cứu ban đầu này là bối cảnh; [hợp đồng API](../0
 3. Backend lưu thông tin phiên bền vững; client giữ ID phiên để tìm lại sau reload. Theo dõi part number và ETag được xác nhận, đối soát với storage khi cần. Không mặc định ETag là checksum nội dung.
 4. Sau gián đoạn, client tìm lại phiên và xác định phần đã hoàn tất qua backend, rồi gửi phần còn thiếu. Sau reload, người dùng chọn lại file nếu cần; xác minh cùng file bằng SHA-256 toàn file incremental, không chỉ dựa vào tên/kích thước.
 5. Client yêu cầu hoàn tất; backend xác minh danh sách part và tự gọi CompleteMultipartUpload. API này cần danh sách part number và ETag tương ứng. [Tài liệu CompleteMultipartUpload](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CompleteMultipartUpload.html).
-6. Backend kiểm tra object đã hoàn tất, xác nhận media thực tế trước khi chuyển mã và ghi job bền vững trong PostgreSQL. Quy tắc transaction/phục hồi nằm trong [thiết kế data/state](../02-design/data-and-states.vi.md); implementation còn finding cần sửa.
+6. Backend kiểm tra object đã hoàn tất, xác nhận media thực tế trước khi chuyển mã và ghi job bền vững trong PostgreSQL. Quy tắc transaction/phục hồi nằm trong [thiết kế data/state](../02-design/data-and-states.vi.md); sửa đổi admission hiện đạt test hồi quy trong schema cô lập và đang chờ review độc lập.
 7. Nếu storage hoàn tất nhưng backend chưa cập nhật trạng thái, cơ chế phục hồi phải kiểm tra object trước khi thử hoàn tất hoặc tạo job lại; không coi client callback là bằng chứng duy nhất.
 8. Áp dụng hết hạn sau 24 giờ không hoạt động và lệnh cleanup đã chốt. Thiết kế phải giải thích cách backend nhận biết hoạt động upload trực tiếp và tránh tranh chấp giữa complete/resume/cleanup.
 

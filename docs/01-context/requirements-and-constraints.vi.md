@@ -1,6 +1,6 @@
 # Video Streaming — Yêu cầu & Ràng buộc
 
-**Trạng thái:** Đã thống nhất phạm vi MVP và chính sách vận hành. Stack hiện tại nằm trong [lựa chọn công nghệ](../04-decisions/technology-selection.vi.md). Kiểm tra môi trường và storage local đã đạt với cấu hình được thử. Admission PostgreSQL còn cần sửa; các tích hợp sau chưa hoàn tất. Ngưỡng hiệu năng cần đo baseline local.
+**Trạng thái:** Đã thống nhất phạm vi MVP và chính sách vận hành. Stack hiện tại nằm trong [lựa chọn công nghệ](../04-decisions/technology-selection.vi.md). Kiểm tra môi trường và storage local đã đạt với cấu hình được thử. Sửa đổi PostgreSQL admission đã đạt suite hồi quy trong schema cô lập, đang chờ review độc lập; các tích hợp sau chưa hoàn tất. Ngưỡng hiệu năng cần đo baseline local.
 
 Bối cảnh: [Xác định bài toán](problem-definition.vi.md). Bản tiếng Anh: [requirements-and-constraints.md](requirements-and-constraints.md).
 
@@ -47,7 +47,7 @@ Ngân sách đĩa bao gồm file nguồn, media được tạo, file tạm, dữ
 | FR-09 | Có cơ chế dọn upload bỏ dở và output của lần xử lý thất bại | Tạo upload dở dang và output thất bại; chạy cleanup, kiểm tra dữ liệu được dọn mà không ảnh hưởng dữ liệu đang hoạt động hoặc đã sẵn sàng |
 | FR-10 | Hiển thị trạng thái upload, xử lý và playback cơ bản trên UI tối giản | Người dùng có thể upload, xem tiến độ/trạng thái hoặc lỗi và mở video đã sẵn sàng |
 
-Hướng upload đã thống nhất là direct upload kết hợp multipart theo API S3. SeaweedFS đã qua các bài kiểm tra tương thích local được ghi lại; resume sau reload và giới hạn tài nguyên vẫn cần bằng chứng. PostgreSQL metadata/job là thiết kế đã chọn nhưng admission implementation hiện còn finding review chưa xử lý. Xem nghiên cứu [upload](../03-research/technical-research-upload.vi.md), [job](../03-research/technical-research-jobs.vi.md), [media](../03-research/technical-research-media.vi.md), [nhật ký quyết định](../04-decisions/technical-decisions.vi.md) và [tiến độ](../05-implementation/progress.md).
+Hướng upload đã thống nhất là direct upload kết hợp multipart theo API S3. SeaweedFS đã qua các bài kiểm tra tương thích local được ghi lại; resume sau reload và giới hạn tài nguyên vẫn cần bằng chứng. PostgreSQL metadata/job là thiết kế đã chọn; sửa đổi admission đã đạt suite hồi quy trong schema cô lập và đang chờ review độc lập. Xem nghiên cứu [upload](../03-research/technical-research-upload.vi.md), [job](../03-research/technical-research-jobs.vi.md), [media](../03-research/technical-research-media.vi.md), [nhật ký quyết định](../04-decisions/technical-decisions.vi.md) và [tiến độ](../05-implementation/progress.md).
 
 ### 3.1 Chính sách vận hành đã thống nhất
 
@@ -97,4 +97,4 @@ Tùy chọn sau khi luồng bắt buộc hoạt động: thử nghiệm cache hi
 
 Chỉ thảo luận thiết kế: CDN toàn cầu và số người xem ở quy mô production. Production readiness không phải tiêu chí hoàn thành. Các loại trừ về livestream và tính năng nghiệp vụ YouTube khác vẫn giữ nguyên.
 
-Bước tiếp theo: sửa finding PostgreSQL admission trước khi làm upload route. Sau đó kiểm chứng upload/resume, worker và ABR theo tiêu chí nghiệm thu. Nếu cần giảm phạm vi, phải ghi nhận rõ thay vì coi yêu cầu chưa kiểm chứng là đã hoàn thành.
+Bước tiếp theo: hoàn tất review độc lập các sửa đổi PostgreSQL admission trước khi làm upload route. Sau đó kiểm chứng upload/resume, worker và ABR theo tiêu chí nghiệm thu. Nếu cần giảm phạm vi, phải ghi nhận rõ thay vì coi yêu cầu chưa kiểm chứng là đã hoàn thành.

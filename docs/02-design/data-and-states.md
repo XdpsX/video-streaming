@@ -1,6 +1,6 @@
 # Data and State Design
 
-**Status:** A PostgreSQL/Knex physical schema and admission/claim services exist in `packages/db/`. Their correctness is not accepted yet: review reproduced a claim without a waiting reservation and a migration rollback error. The original three PostgreSQL tests passed but did not cover these cases. See [initial evidence](../05-implementation/experiments/database-admission.md) and [review findings](../05-implementation/experiments/database-admission-review.md). HTTP routes and later lifecycle transitions remain unimplemented.
+**Status:** A PostgreSQL/Knex physical schema and admission/claim services exist in `packages/db/`. Claim and migration-rollback fixes pass isolated PostgreSQL regression tests and await independent review. See the [initial run](../05-implementation/experiments/database-admission.md), [original findings](../05-implementation/experiments/database-admission-review.md) and [correction evidence](../05-implementation/experiments/database-admission-corrections.md). HTTP routes and later lifecycle transitions remain unimplemented.
 
 [System design](system-design.md) · [Decision log](../04-decisions/technical-decisions.md) · [Vietnamese version](data-and-states.vi.md).
 
@@ -23,7 +23,7 @@ This motivates separate video/session/job/attempt records. Logical groups below 
 | Processing attempt | `attempt_id`, `job_id`, `attempt_number`, `state`, `output_prefix`, `temp_location`, `started_at`, `finished_at`, `encoder_settings`, `validation_result`, `error` | Isolated execution output, experiment settings/results |
 | Capacity | Five waiting tokens with `holder_type`, `holder_id`; one execution slot with `job_id` and coordination data | Concurrent admission/execution limits, not unlocked state counts |
 
-`revision` detects stale-record updates; ownership tokens identify current authorized operations. PostgreSQL/Knex stores these fields, while conditional locking/claim behavior still needs the corrections in the review report.
+`revision` detects stale-record updates; ownership tokens identify current authorized operations. PostgreSQL/Knex stores these fields. Claims now require exactly one waiting reservation in the same transaction; isolated regression evidence is available, pending independent review.
 
 Client metadata is declared, not verified media information. Record actual size/duration/codecs/dimensions after inspection. Filename/size/modified-time alone do not prove identical content; do not assume ETags are content checksums.
 

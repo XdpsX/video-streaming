@@ -2,7 +2,7 @@
 
 **Ngày đối chiếu tài liệu:** 01/12/2026.
 
-**Trạng thái:** Tài liệu này lưu nghiên cứu thiết kế queue. PostgreSQL/Knex đã được chọn làm baseline; schema và service admission đã có. Test PostgreSQL ban đầu đã chạy nhưng review độc lập tìm ra hai lỗi correctness; worker execution, lease recovery và xử lý media chưa triển khai. Xem [bằng chứng database ban đầu](../05-implementation/experiments/database-admission.md) và [finding review](../05-implementation/experiments/database-admission-review.md).
+**Trạng thái:** Tài liệu này lưu nghiên cứu thiết kế queue. PostgreSQL/Knex đã được chọn làm baseline; schema và service admission đã có. Sửa đổi cho hai lỗi review đạt suite PostgreSQL trong schema cô lập; đang chờ review độc lập. Worker execution, lease recovery và xử lý media chưa triển khai. Xem [bằng chứng database ban đầu](../05-implementation/experiments/database-admission.md), [finding gốc](../05-implementation/experiments/database-admission-review.md) và [bằng chứng sửa lỗi](../05-implementation/experiments/database-admission-corrections.md).
 
 Liên quan: [FR-03, FR-06 đến FR-09](../01-context/requirements-and-constraints.vi.md), [luồng upload](technical-research-upload.vi.md). [Bản tiếng Anh](technical-research-jobs.md).
 
@@ -47,7 +47,7 @@ Nếu dùng broker riêng, transactional outbox là một phương án cho kho�
 - Lease hết hạn không chứng minh process cũ đã chết. Token sở hữu chặn công bố từ worker cũ nhưng không tự dừng CPU đang chạy. Khi restart hoặc thu hồi job phải quản lý tiến trình chuyển mã con, không khởi chạy thay thế khi tiến trình cũ còn chạy trong mô hình local đã chọn.
 - Đặt unique constraint cho job không bảo đảm tác động bên ngoài chỉ xảy ra một lần. Thực thi có thể lặp; output riêng cho từng attempt và cập nhật READY có điều kiện bảo vệ kết quả logic.
 - Transaction database giải quyết nhất quán giữa video và job trong database, không bao gồm object storage. Vẫn cần phục hồi trường hợp object đã upload hoặc output đã ghi nhưng database chưa cập nhật.
-- Cần phân biệt reservation cho upload đã nhận với job chờ thực tế để giữ giới hạn backlog khi nhiều upload hoàn tất. Thiết kế hiện tại dùng năm token bền vững, chuyển holder sang job/execution slot trong transaction; không chỉ đếm số hàng rồi tạo job mà không khóa/đặt chỗ. Implementation claim hiện còn lỗi thiếu reservation đã được tái hiện.
+- Cần phân biệt reservation cho upload đã nhận với job chờ thực tế để giữ giới hạn backlog khi nhiều upload hoàn tất. Thiết kế hiện tại dùng năm token bền vững, chuyển holder sang job/execution slot trong transaction; không chỉ đếm số hàng rồi tạo job mà không khóa/đặt chỗ. Regression test xác nhận claim thiếu reservation bị từ chối nguyên tử; đang chờ review độc lập.
 
 Không cam kết FIFO tuyệt đối hoặc exactly-once execution. Kết quả mong muốn là công việc được thử lại có giới hạn và chỉ một bộ kết quả hợp lệ được công bố cho mỗi video/phiên bản xử lý.
 

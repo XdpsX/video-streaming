@@ -1,6 +1,6 @@
 # System diagrams / Sơ đồ hệ thống
 
-**Status / Trạng thái:** PostgreSQL physical schema/admission code exists, but review found an unreserved-job claim and failed migration rollback. Do not treat those database behaviors as accepted until the findings are fixed. Other flows remain intended design; Local storage evidence is recorded. See [database evidence](../05-implementation/experiments/database-admission.md), [review](../05-implementation/experiments/database-admission-review.md) and [storage evidence](../05-implementation/experiments/local-runtime-and-storage.md). One shared Mermaid source for EN/VI docs. Use a Markdown viewer with Mermaid support. Labels use English to keep diagrams compact; explanations below are Vietnamese with English terms.
+**Status / Trạng thái:** PostgreSQL claim and migration-rollback corrections pass isolated regression tests and await independent review. Other flows remain intended design; local storage evidence is recorded. See [initial database evidence](../05-implementation/experiments/database-admission.md), [original review](../05-implementation/experiments/database-admission-review.md), [correction evidence](../05-implementation/experiments/database-admission-corrections.md) and [storage evidence](../05-implementation/experiments/local-runtime-and-storage.md). One shared Mermaid source for EN/VI docs. Use a Markdown viewer with Mermaid support. Labels use English to keep diagrams compact; explanations below are Vietnamese with English terms.
 
 [Design](system-design.md) · [Thiết kế](system-design.vi.md) · [Data/state model](data-and-states.md) · [API](api-contract.md) · [Current implementation handoff](../05-implementation/implementation-handoff.md).
 
@@ -189,7 +189,7 @@ stateDiagram-v2
 
 ## 7. PostgreSQL physical schema
 
-ERD dưới đây mô tả migration PostgreSQL hiện có. Một video có một upload session; một job cho mỗi video/processing version; nhiều attempt nhưng tối đa một attempt được video tham chiếu làm output công bố. Năm capacity token là các hàng reservation bền vững; holder session/job được điều phối trong transaction. Một execution slot riêng dành cho job đang chạy. `IDEMPOTENCY_RECORD` giữ fingerprint và ánh xạ request key sang video/session. Implementation claim/rollback hiện còn lỗi theo [review](../05-implementation/experiments/database-admission-review.md).
+ERD dưới đây mô tả migration PostgreSQL hiện có. Một video có một upload session; một job cho mỗi video/processing version; nhiều attempt nhưng tối đa một attempt được video tham chiếu làm output công bố. Năm capacity token là các hàng reservation bền vững; holder session/job được điều phối trong transaction. Một execution slot riêng dành cho job đang chạy. `IDEMPOTENCY_RECORD` giữ fingerprint và ánh xạ request key sang video/session. Claim và rollback migration đã có test hồi quy đạt trên PostgreSQL cô lập; đang chờ review độc lập theo [bằng chứng](../05-implementation/experiments/database-admission-corrections.md).
 
 ```mermaid
 erDiagram

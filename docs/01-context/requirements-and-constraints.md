@@ -1,6 +1,6 @@
 # Video Streaming — Requirements & Constraints
 
-**Status:** MVP scope and operating policies agreed. The current stack is recorded in [technology selection](../04-decisions/technology-selection.md). Local environment and storage checks passed for the tested configuration. PostgreSQL admission still needs corrections, and later integrations remain incomplete. Performance thresholds require local measurements.
+**Status:** MVP scope and operating policies agreed. The current stack is recorded in [technology selection](../04-decisions/technology-selection.md). Local environment and storage checks passed for the tested configuration. PostgreSQL admission corrections pass the isolated regression suite and await independent review; later integrations remain incomplete. Performance thresholds require local measurements.
 
 Context: [Problem Definition](problem-definition.md). Vietnamese version: [requirements-and-constraints.vi.md](requirements-and-constraints.vi.md).
 
@@ -47,7 +47,7 @@ These are local implementation targets. Large-scale scenarios in the problem def
 | FR-09 | Provide cleanup for abandoned uploads and failed-attempt output | Create incomplete uploads and failed processing artifacts; run cleanup and verify removal without damaging active or ready data |
 | FR-10 | Expose basic upload, processing and playback status in a minimal UI | A user can upload, see progress/state or failure, and open a ready video |
 
-The agreed upload direction is direct upload with S3-style multipart. SeaweedFS passed the recorded local compatibility checks; resume-after-reload and resource limits still require evidence. PostgreSQL metadata/jobs are the selected design, but the current admission implementation has unresolved review findings. See the [upload](../03-research/technical-research-upload.md), [job](../03-research/technical-research-jobs.md) and [media](../03-research/technical-research-media.md) research, [decision log](../04-decisions/technical-decisions.md) and [current progress](../05-implementation/progress.md).
+The agreed upload direction is direct upload with S3-style multipart. SeaweedFS passed the recorded local compatibility checks; resume-after-reload and resource limits still require evidence. PostgreSQL metadata/jobs are the selected design; admission corrections pass the isolated regression suite and await independent review. See the [upload](../03-research/technical-research-upload.md), [job](../03-research/technical-research-jobs.md) and [media](../03-research/technical-research-media.md) research, [decision log](../04-decisions/technical-decisions.md) and [current progress](../05-implementation/progress.md).
 
 ### 3.1 Agreed operating policies
 
@@ -97,4 +97,4 @@ Optional after the required flow works: local cache hit/miss and origin offloadi
 
 Design discussion only: global CDN distribution and production-scale viewer counts. Production readiness is not a completion criterion. The existing exclusions for livestreaming and other YouTube business features still apply.
 
-Next: resolve the PostgreSQL admission review findings before implementing upload routes. Then verify the upload/resume, worker and ABR behavior against the acceptance criteria. Any scope reduction must be made explicit rather than treating an unverified requirement as complete.
+Next: complete independent review of the PostgreSQL admission corrections before implementing upload routes. Then verify upload/resume, worker and ABR behavior against the acceptance criteria. Any scope reduction must be made explicit rather than treating an unverified requirement as complete.

@@ -135,6 +135,8 @@ export async function up(knex) {
 
 export async function down(knex) {
   await knex.raw(`
+    ALTER TABLE IF EXISTS jobs DROP CONSTRAINT IF EXISTS jobs_current_attempt_fk;
+    ALTER TABLE IF EXISTS videos DROP CONSTRAINT IF EXISTS videos_published_attempt_fk;
     DROP TABLE IF EXISTS idempotency_records;
     DROP TABLE IF EXISTS execution_slots;
     DROP TABLE IF EXISTS capacity_tokens;

@@ -36,7 +36,7 @@ The session workflow is maintained in [AGENTS.md](../AGENTS.md#ai-assisted-sdlc-
 | Research | [Upload](03-research/technical-research-upload.md); [jobs](03-research/technical-research-jobs.md); [media](03-research/technical-research-media.md) | [Upload](03-research/technical-research-upload.vi.md); [job](03-research/technical-research-jobs.vi.md); [media](03-research/technical-research-media.vi.md) |
 | Decisions | [ADR log](04-decisions/technical-decisions.md); [technology selection](04-decisions/technology-selection.md) | [Nhật ký ADR](04-decisions/technical-decisions.vi.md); [lựa chọn công nghệ](04-decisions/technology-selection.vi.md) |
 | Execution coordination | [Implementation plan](05-implementation/implementation-plan.md); [current handoff](05-implementation/implementation-handoff.md); [progress](05-implementation/progress.md) | [Kế hoạch](05-implementation/implementation-plan.vi.md) |
-| Running and evidence | [Runbook](05-implementation/runbook.md); [experiment template](05-implementation/experiment-template.md); [local runtime/storage](05-implementation/experiments/local-runtime-and-storage.md); [database admission](05-implementation/experiments/database-admission.md); [database review findings](05-implementation/experiments/database-admission-review.md); [OpenAPI draft](../apps/api/openapi.yaml) | [Runbook](05-implementation/runbook.md) |
+| Running and evidence | [Runbook](05-implementation/runbook.md); [experiment template](05-implementation/experiment-template.md); [local runtime/storage](05-implementation/experiments/local-runtime-and-storage.md); [database admission](05-implementation/experiments/database-admission.md); [database review findings](05-implementation/experiments/database-admission-review.md); [database corrections](05-implementation/experiments/database-admission-corrections.md); [OpenAPI draft](../apps/api/openapi.yaml) | [Runbook](05-implementation/runbook.md) |
 
 ## File inventory and maintenance
 
@@ -58,8 +58,8 @@ The session workflow is maintained in [AGENTS.md](../AGENTS.md#ai-assisted-sdlc-
 | `05-implementation/experiment-template.md` | Fields for reproducible experiment evidence | Keep reusable template; IDs here are traceability metadata |
 | `05-implementation/experiments/local-runtime-and-storage.md` | Recorded scaffold and browser storage checks, including limits | Preserve as evidence; not a general plan |
 | `05-implementation/experiments/database-admission.md` | Initial real-PostgreSQL run and three tests | Preserve as historical evidence, not current acceptance |
-| `05-implementation/experiments/database-admission-review.md` | Reproduced missing-reservation claim and rollback errors | Preserve until corrected by regression evidence |
+| `05-implementation/experiments/database-admission-review.md` and `database-admission-corrections.md` | Original reproduced failures and regression evidence for their corrections | Keep both; independent review of the fixes is pending |
 
 ## Current implementation status
 
-Local environment and SeaweedFS browser checks are accepted for the tested configuration; see the runbook and experiment record. The PostgreSQL schema and admission/claim services exist, but independent review reproduced two defects: a job can be claimed without a reservation, and a failed migration rollback leaves database state behind. Fix both and verify regressions before implementing upload. Upload routes, worker processing and React UI are not implemented. See [progress](05-implementation/progress.md) for the next gate.
+Local environment and SeaweedFS browser checks are accepted for the tested configuration; see the runbook and experiment record. The PostgreSQL claim and rollback corrections pass the isolated regression suite and await independent review. Upload routes, worker processing and React UI are not implemented. See [progress](05-implementation/progress.md) for the next gate.

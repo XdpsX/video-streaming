@@ -1,6 +1,6 @@
 # Thiết kế dữ liệu và trạng thái
 
-**Trạng thái:** Đã có schema vật lý PostgreSQL/Knex và service admission/claim trong `packages/db/`. Chưa nghiệm thu tính đúng: review tái hiện claim job không có reservation chờ và lỗi rollback migration. Ba test PostgreSQL ban đầu pass nhưng chưa bao phủ hai trường hợp này. Xem [bằng chứng ban đầu](../05-implementation/experiments/database-admission.md) và [finding review](../05-implementation/experiments/database-admission-review.md). HTTP route và các chuyển trạng thái vòng đời sau vẫn chưa triển khai.
+**Trạng thái:** Đã có schema vật lý PostgreSQL/Knex và service admission/claim trong `packages/db/`. Sửa đổi claim và rollback migration đạt test PostgreSQL trong schema cô lập, đang chờ review độc lập. Xem [lần chạy ban đầu](../05-implementation/experiments/database-admission.md), [finding gốc](../05-implementation/experiments/database-admission-review.md) và [bằng chứng sửa lỗi](../05-implementation/experiments/database-admission-corrections.md). HTTP route và các chuyển trạng thái vòng đời sau vẫn chưa triển khai.
 
 [Thiết kế tổng thể](system-design.vi.md) · [Nhật ký quyết định](../04-decisions/technical-decisions.vi.md) · [Bản tiếng Anh](data-and-states.md).
 

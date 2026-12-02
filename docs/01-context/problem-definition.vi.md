@@ -125,7 +125,7 @@ Xem [Nhật ký quyết định kỹ thuật](../04-decisions/technical-decision
 | D-09 | CDN hoặc mô phỏng cache trên local | Cache local là phần mở rộng tùy chọn; phân phối toàn cầu là bài tập thiết kế |
 | D-10 | SeaweedFS một node cho storage local | Chấp nhận cấu hình local đã thử; xem [bằng chứng storage](../05-implementation/experiments/local-runtime-and-storage.md) |
 
-Baseline hiện tại trong [lựa chọn công nghệ](../04-decisions/technology-selection.vi.md) gồm Node.js + TypeScript + Express và React + TypeScript + Vite; ADR-012 giữ lịch sử Python đã bị thay thế. Bảng ban đầu phía trên giữ bối cảnh thảo luận. SeaweedFS đạt các bài kiểm tra local; PostgreSQL admission còn finding cần sửa. Chưa triển khai AWS S3/SQS thật hoặc có bằng chứng xử lý media.
+Baseline hiện tại trong [lựa chọn công nghệ](../04-decisions/technology-selection.vi.md) gồm Node.js + TypeScript + Express và React + TypeScript + Vite; ADR-012 giữ lịch sử Python đã bị thay thế. Bảng ban đầu phía trên giữ bối cảnh thảo luận. SeaweedFS đạt các bài kiểm tra local; sửa đổi PostgreSQL admission đạt test hồi quy và đang chờ review độc lập. Chưa triển khai AWS S3/SQS thật hoặc có bằng chứng xử lý media.
 
 ## 6. Phát biểu bài toán
 

@@ -24,12 +24,12 @@ The agent owns research, recommendations, implementation and verification within
 | ADR-001 | Asynchronous video processing | Accepted direction |
 | ADR-002 | Direct multipart upload and resume | Accepted direction |
 | ADR-003 | Single-node SeaweedFS local storage | Accepted for tested local configuration; broader storage behavior remains unverified |
-| ADR-004 | PostgreSQL jobs versus a separate broker | Selected initial design; database admission still needs correction |
+| ADR-004 | PostgreSQL jobs versus a separate broker | Selected initial design; admission fixes pass regression checks, independent review pending |
 | ADR-005 | Multiple quality levels and ABR | Behavior accepted; tools/protocol open |
 | ADR-006 | FFmpeg/ffprobe media processing/inspection | Selected initial tools; processing not yet implemented |
 | ADR-007 | HLS and hls.js MVP playback | Selected initial playback design; not yet implemented |
 | ADR-008 | Modular backend and separate worker, without microservices | Accepted architecture direction |
-| ADR-009 | Upload reservations and retained execution slot during retry | Selected design; claim invariant needs correction |
+| ADR-009 | Upload reservations and retained execution slot during retry | Selected design; reservation claim fix passes regression checks, independent review pending |
 | ADR-010 | Separate video, upload, job and attempt lifecycles | Accepted data model direction |
 | ADR-011 | HTTP/JSON, polling and safely repeatable mutations | Accepted API direction; routes not implemented |
 | ADR-012 | Python/FastAPI, PostgreSQL and initial implementation stack | Superseded by ADR-013; historical rationale retained |
@@ -88,7 +88,7 @@ Entries preserve alternatives and decisions over time. ADR-012 is historical and
 
 **Alternatives considered:** PostgreSQL job tables, RabbitMQ plus a database, SQS plus a database.
 
-**Decision/rationale:** colocate metadata and jobs in PostgreSQL with a separate worker, reducing services and allowing video/job state in one transaction. The two-week budget and small local workload motivate this choice. The physical baseline exists, but review found correctness gaps that must be fixed before database admission can be accepted.
+**Decision/rationale:** colocate metadata and jobs in PostgreSQL with a separate worker, reducing services and allowing video/job state in one transaction. The two-week budget and small local workload motivate this choice. The admission corrections now pass isolated PostgreSQL regression tests; independent review remains before acceptance.
 
 **Why not a broker first:** more configuration/validation and a database/message dual-write gap, potentially requiring outbox. A broker remains useful if messaging becomes the learning priority or delivery needs become more complex.
 

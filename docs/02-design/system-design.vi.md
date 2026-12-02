@@ -1,6 +1,6 @@
 # Thiết kế hệ thống — Bản tổng hợp ban đầu
 
-**Trạng thái:** Code hiện có endpoint Express liveness/readiness, worker scaffold và trang Vite tĩnh placeholder. Schema/service admission PostgreSQL đã có nhưng còn finding review chưa xử lý. Cấu hình SeaweedFS đã đạt các kiểm tra browser về multipart, chữ ký/hết hạn, CORS/ETag và dữ liệu sau restart. Các luồng người dùng còn lại dưới đây là thiết kế dự kiến. Xem [tiến độ](../05-implementation/progress.md), [bằng chứng storage](../05-implementation/experiments/local-runtime-and-storage.md) và [review database](../05-implementation/experiments/database-admission-review.md).
+**Trạng thái:** Code hiện có endpoint Express liveness/readiness, worker scaffold và trang Vite tĩnh placeholder. Sửa đổi claim và rollback migration PostgreSQL đã đạt suite hồi quy trong schema cô lập, đang chờ review độc lập. Cấu hình SeaweedFS đã đạt các kiểm tra browser về multipart, chữ ký/hết hạn, CORS/ETag và dữ liệu sau restart. Các luồng người dùng còn lại dưới đây là thiết kế dự kiến. Xem [tiến độ](../05-implementation/progress.md), [bằng chứng storage](../05-implementation/experiments/local-runtime-and-storage.md) và [bằng chứng sửa database](../05-implementation/experiments/database-admission-corrections.md).
 
 [Yêu cầu](../01-context/requirements-and-constraints.vi.md) · [Nhật ký quyết định](../04-decisions/technical-decisions.vi.md) · [Bản tiếng Anh](system-design.md).
 
@@ -12,7 +12,7 @@ Xem [diagram kiến trúc và các luồng dùng chung](diagrams.md). Theo thi�
 |---|---|---|
 | Trang web | UI upload/resume, trạng thái và playback | Dự kiến React + TypeScript + Vite; hiện mới là trang tĩnh placeholder, chưa có dependency React hay luồng UI |
 | Backend API | Điều phối HTTP, kiểm tra, trạng thái và đọc media đã công bố | Node.js + TypeScript + Express; hiện chỉ có route liveness/readiness |
-| Kho dữ liệu bền vững | Thông tin video/session/job | Đã có PostgreSQL 18.6 và schema/service admission Knex; còn cần từ chối claim không có reservation và sửa migration rollback |
+| Kho dữ liệu bền vững | Thông tin video/session/job | Đã có PostgreSQL 18.6 và schema/service admission Knex; sửa đổi claim/rollback đạt test hồi quy, đang chờ review độc lập |
 | Object storage | Byte nguồn/output | SeaweedFS 4.55 đã đạt các kiểm tra browser được ghi lại; chưa có route upload ứng dụng |
 | Worker | Công việc chạy lâu | Process Node.js/TypeScript riêng mới là scaffold; chưa có claim job, FFmpeg/ffprobe hoặc phục hồi |
 | Điểm phục vụ media | Playlist/segment | Route API kiểm tra publication là thiết kế dự kiến; chưa triển khai/kiểm chứng |
@@ -66,7 +66,7 @@ Video PROCESSING bao gồm giai đoạn kiểm tra nội dung và chờ thử l�
 
 ### Giữ giới hạn 5 job chờ và 1 job chạy
 
-**Thiết kế:** mỗi phiên upload đã tiếp nhận giữ trước một chỗ trong ngân sách chờ. Tổng số reservation chưa chuyển thành job chạy cộng job đang chờ không vượt 5. Khi worker bắt đầu job, nó chuyển sang slot thực thi duy nhất. Phiên hết hạn/thất bại chỉ nhả reservation qua transition có điều kiện. Implementation hiện còn lỗi: claim được job không reservation và migration rollback thất bại; xem [finding review](../05-implementation/experiments/database-admission-review.md).
+**Thiết kế:** mỗi phiên upload đã tiếp nhận giữ trước một chỗ trong ngân sách chờ. Tổng số reservation chưa chuyển thành job chạy cộng job đang chờ không vượt 5. Khi worker bắt đầu job, nó chuyển sang slot thực thi duy nhất. Phiên hết hạn/thất bại chỉ nhả reservation qua transition có điều kiện. Implementation hiện từ chối claim nếu không chuyển đúng một reservation và test up/rollback/up trong schema cô lập đã đạt; đang chờ review độc lập. Xem [bằng chứng sửa database](../05-implementation/experiments/database-admission-corrections.md).
 
 Nếu job đang chạy cần retry, nó giữ slot thực thi trong RETRY_WAIT đến lần thử tiếp theo hoặc kết thúc; không chen thêm vào 5 chỗ chờ đã đầy. Điều này bảo toàn giới hạn nhưng làm các job phía sau phải chờ khi có lỗi tạm thời. Retry hữu hạn và timeout sẽ giới hạn việc chiếm slot; giá trị thời gian cần kiểm chứng.
 
@@ -89,7 +89,7 @@ Thao tác giữ/chuyển/giải phóng chỗ phải được bảo vệ bằng t
 
 ## 6. Lựa chọn còn mở và bước tiếp theo
 
-- Sửa việc nhận job không có reservation và rollback migration trước khi triển khai upload.
+- Đã sửa claim thiếu reservation và rollback migration; cần review độc lập trước khi triển khai upload.
 - Baseline hiện tại ở [lựa chọn công nghệ](../04-decisions/technology-selection.vi.md): backend/worker Node.js/TypeScript, Express cho API, PostgreSQL metadata/job; chưa cần DBMS thứ hai hoặc microservices theo yêu cầu hiện tại.
 - Các kiểm tra browser đã ghi nhận xác nhận multipart storage, CORS/ETag, từ chối chữ ký/hết hạn và dữ liệu còn sau restart. Resume sau reload và đo tài nguyên chưa kiểm chứng; media behavior chưa được thử.
 - Triển khai và kiểm chứng đường API streaming đã chọn cho output được công bố. Nếu bucket/prefix cho đọc trực tiếp thì cần cơ chế riêng để bảo vệ staging; chỉ giấu URL không đủ.
