@@ -1,0 +1,36 @@
+{
+  "name": "video-streaming-learning-project",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.x || 26.x",
+    "npm": ">=11 <12"
+  },
+  "workspaces": [
+    "apps/api",
+    "apps/worker",
+    "apps/web",
+    "packages/core",
+    "packages/db",
+    "tools/storage-spike"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "tsc --build",
+    "lint": "eslint .",
+    "dev:api": "npm run dev --workspace apps/api",
+    "dev:worker": "npm run dev --workspace apps/worker",
+    "dev:web": "npm run dev --workspace apps/web",
+    "spike:storage": "node --env-file-if-exists=.env tools/storage-spike/server.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/express": "5.0.3",
+    "@types/node": "24.10.1",
+    "@types/pg": "8.23.1",
+    "eslint": "10.16.0",
+    "tsx": "4.23.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "@video-streaming/storage-spike",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1182.0",
+    "@aws-sdk/s3-request-presigner": "3.1182.0",
+    "express": "5.3.0"
+  }
+}

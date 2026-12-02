@@ -1,0 +1,14 @@
+{
+  "identities": [
+    {
+      "name": "local-development",
+      "credentials": [
+        {
+          "accessKey": "local-dev-access",
+          "secretKey": "local-dev-secret-change-me"
+        }
+      ],
+      "actions": ["Admin", "Read", "List", "Tagging", "Write"]
+    }
+  ]
+}

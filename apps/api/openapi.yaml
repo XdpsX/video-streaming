@@ -1,0 +1,149 @@
+openapi: 3.1.0
+info:
+  title: Video Streaming API
+  version: 0.1.0
+  description: Draft contract for the local VOD learning project. Routes are implemented in later milestones.
+servers:
+  - url: http://localhost:3000/api/v1
+paths:
+  /upload-sessions:
+    post:
+      operationId: createUploadSession
+      summary: Create or replay an upload session
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUploadSessionRequest'
+      responses:
+        '201':
+          description: Video and upload session created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadSessionCreated'
+        '200':
+          description: Existing session returned for an identical request replay.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadSessionCreated'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '409':
+          description: Idempotency key is already bound to another request payload.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: No waiting-capacity token is available.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /upload-sessions/{sessionId}:
+    get:
+      operationId: getUploadSession
+      summary: Read upload session state
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: Current upload session state.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session_id, video_id, state, expires_at, part_size]
+                properties:
+                  session_id: { type: string, format: uuid }
+                  video_id: { type: string, format: uuid }
+                  state: { type: string, enum: [CREATING, UPLOADING, COMPLETING, COMPLETED, EXPIRING, EXPIRED, FAILED] }
+                  expires_at: { type: string, format: date-time }
+                  part_size: { type: integer, minimum: 1 }
+        '404':
+          $ref: '#/components/responses/Problem'
+  /videos/{videoId}:
+    get:
+      operationId: getVideoStatus
+      summary: Read video processing state
+      parameters:
+        - in: path
+          name: videoId
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Current video state and processing status.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [video_id, state, attempt_count, max_attempts, can_play]
+                properties:
+                  video_id: { type: string, format: uuid }
+                  state: { type: string, enum: [UPLOADING, QUEUED, PROCESSING, READY, FAILED, EXPIRED] }
+                  attempt_count: { type: integer, minimum: 0, maximum: 3 }
+                  max_attempts: { type: integer, minimum: 1, maximum: 3 }
+                  can_play: { type: boolean }
+                  error: { type: [object, 'null'] }
+        '404':
+          $ref: '#/components/responses/Problem'
+components:
+  parameters:
+    SessionId:
+      in: path
+      name: sessionId
+      required: true
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    CreateUploadSessionRequest:
+      type: object
+      additionalProperties: false
+      required: [title, filename, declared_size, identity_algorithm, identity_digest]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 120 }
+        filename: { type: string, minLength: 1, maxLength: 255 }
+        declared_size: { type: integer, minimum: 1, maximum: 500000000 }
+        identity_algorithm: { type: string, const: sha256 }
+        identity_digest: { type: string, pattern: '^[a-f0-9]{64}$' }
+    UploadSessionCreated:
+      type: object
+      required: [video_id, session_id, state, status_url]
+      properties:
+        video_id: { type: string, format: uuid }
+        session_id: { type: string, format: uuid }
+        state: { type: string, enum: [CREATING, UPLOADING] }
+        status_url: { type: string, format: uri-reference }
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, format: uri-reference }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code: { type: string }
+        retryable: { type: boolean }
+        request_id: { type: string }
+  responses:
+    Problem:
+      description: Request failed with an application problem.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'

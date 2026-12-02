@@ -1,0 +1,8 @@
+{
+  "name": "@video-streaming/core",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b"
+  }
+}

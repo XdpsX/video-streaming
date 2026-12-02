@@ -1,0 +1,223 @@
+# Nhật ký quyết định kỹ thuật
+
+Tài liệu này giữ lại lý do lựa chọn để đọc lại sau khi triển khai, khi đã có trải nghiệm thực tế. [Bản tiếng Anh](technical-decisions.md).
+
+## 1. Cách ghi nhận từ đây
+
+Mỗi quyết định kỹ thuật hoặc công nghệ đáng kể phải có: bài toán, bối cảnh/ràng buộc, các phương án đã cân nhắc, lựa chọn và lý do, đánh đổi, cách kiểm chứng và điều kiện cần xem xét lại. Viết phần giải thích dễ hiểu trước chi tiết kỹ thuật; gắn với code và kết quả thử nghiệm khi chúng tồn tại.
+
+- **Đã chốt:** đã thống nhất hướng hoặc chính sách; ghi rõ phạm vi chốt.
+- **Chọn để kiểm chứng:** đồng ý thử ứng viên; chưa chứng minh đáp ứng yêu cầu.
+- **Đề xuất:** đang nghiêng về phương án này; chưa chốt.
+- **Còn mở:** chưa chọn phương án.
+- **Chọn cho triển khai ban đầu:** agent đã lựa chọn theo phạm vi được giao; chưa đồng nghĩa kiểm chứng đạt.
+- **Được thay thế:** quyết định cũ được giữ lại và liên kết sang quyết định mới cùng lý do thay đổi.
+
+Trạng thái lựa chọn và bằng chứng kiểm chứng là hai thông tin riêng. Đã chốt không đồng nghĩa với đã triển khai hoặc test đạt. Khi đổi hướng, không xóa lý do cũ; thêm diễn biến và kết quả mới. Phân biệt phương án chưa phù hợp hiện tại với phương án sai nói chung.
+
+Agent chịu trách nhiệm nghiên cứu, đề xuất, triển khai và kiểm chứng trong phạm vi được giao. Không yêu cầu chủ dự án phê duyệt từng cơ chế kỹ thuật chưa hiểu; hỏi khi cần quyết định về mục tiêu, trải nghiệm, chi phí hoặc thay đổi phạm vi. Chưa chốt số lượng DBMS; mỗi thành phần bổ sung phải có vai trò và lợi ích cụ thể.
+
+## 2. Danh mục
+
+| ID | Nội dung | Trạng thái |
+|---|---|---|
+| ADR-001 | Xử lý video bất đồng bộ | Đã chốt hướng |
+| ADR-002 | Direct upload kết hợp multipart và resume | Đã chốt hướng |
+| ADR-003 | SeaweedFS một node cho kiểm chứng storage local | Chọn để kiểm chứng |
+| ADR-004 | Bảng job PostgreSQL so với broker riêng | Đề xuất |
+| ADR-005 | Chuẩn bị nhiều mức chất lượng và phát ABR | Đã chốt hành vi; công cụ/giao thức còn mở |
+| ADR-006 | FFmpeg/ffprobe cho xử lý và kiểm tra media | Đề xuất |
+| ADR-007 | HLS và hls.js cho playback MVP | Đề xuất |
+| ADR-008 | Backend có module và worker riêng; chưa tách microservices | Đề xuất |
+| ADR-009 | Đặt chỗ trước cho upload và giữ slot khi retry | Đề xuất |
+| ADR-010 | Tách video, phiên upload, job và attempt | Đề xuất |
+| ADR-011 | HTTP/JSON, polling và thao tác ghi có thể gọi lại an toàn | Đề xuất |
+| ADR-012 | Baseline Python/FastAPI, PostgreSQL và bộ công nghệ triển khai | Được thay thế bởi ADR-013; giữ lý do lịch sử |
+| ADR-013 | Node.js + TypeScript + Express theo lựa chọn người dùng | Backend đã chốt; thư viện phụ trợ chọn cho triển khai, chờ kiểm chứng |
+| ADR-014 | Tổ chức docs theo nhóm, Mermaid dùng chung và bàn giao theo milestone | Đã thực hiện phần tài liệu; code chưa bắt đầu |
+
+Các mục dưới đây ghi nhận thảo luận ngày 01/12/2026. ADR-001 đến ADR-012 giữ diễn biến và lý do ban đầu; ADR-013 cập nhật baseline theo lựa chọn Node.js/TypeScript/Express của người dùng, kế thừa các thành phần phù hợp. Chưa có prototype hoặc kết quả benchmark; lựa chọn chưa là bằng chứng hoạt động.
+
+## ADR-001 — Xử lý video bất đồng bộ
+
+**Bài toán dễ hiểu:** upload xong không nên phải giữ request chờ hệ thống chuẩn bị video; nếu việc chuẩn bị thất bại, cần biết để làm lại.
+
+**Bối cảnh:** máy RAM 16 GB, giới hạn một job chuyển mã đang chạy; cần học recovery và hoàn thành trong hai tuần.
+
+**Phương án:** xử lý ngay trong request upload; hoặc lưu công việc rồi xử lý bất đồng bộ.
+
+**Quyết định và lý do:** chọn bất đồng bộ để tách thời gian upload khỏi thời gian xử lý và quản lý số công việc chạy. Người dùng xem trạng thái và mở video khi sẵn sàng.
+
+**Đánh đổi:** phải quản lý job, trạng thái và phục hồi. Bất đồng bộ không tự làm chuyển mã nhanh hơn hay giải quyết backlog quá tải. Công cụ lưu/giao job chưa chốt.
+
+**Kiểm chứng:** upload không chờ chuyển mã; dừng worker rồi khởi động lại vẫn xử lý được công việc đã nhận. **Xem xét lại:** nếu phạm vi đổi sang chỉ phục vụ file đã chuẩn bị sẵn và bỏ yêu cầu xử lý.
+
+## ADR-002 — Direct multipart upload và resume
+
+**Bài toán dễ hiểu:** mất mạng không nên khiến người dùng phải gửi lại toàn bộ file; backend không cần chuyển tiếp mọi byte video.
+
+**Phương án đã cân nhắc:** backend nhận file nguyên khối (baseline); tự xây API upload từng phần; dùng tus; hoặc client upload multipart trực tiếp đến object storage.
+
+**Quyết định và lý do:** chọn hướng cuối theo API S3 để thực hành retry từng phần, quản lý phiên và tách luồng dữ liệu khỏi backend, phù hợp mục tiêu tìm hiểu cách tích hợp AWS.
+
+**Vì sao chưa chọn các hướng khác:** baseline chưa đáp ứng resume đã chốt; API tự xây kéo theo tự thiết kế giao thức; tus là lựa chọn resumable hợp lệ nhưng hiện ưu tiên học multipart của storage. Đây là ưu tiên học tập, chưa có benchmark chứng minh hướng nào nhanh hơn.
+
+**Đánh đổi:** thêm quản lý phiên, URL tạm, CORS và nhất quán storage/database. Multipart không tự giải quyết resume sau reload. Cách chọn lại file và xác minh đúng file còn mở.
+
+**Kiểm chứng:** ngắt/reload rồi chỉ gửi phần thiếu; mất phản hồi complete vẫn nhận ra object đã hoàn tất. **Xem xét lại:** storage local không đáp ứng hoặc chi phí tích hợp vượt quỹ thời gian. [Nghiên cứu và nguồn](../03-research/technical-research-upload.vi.md).
+
+## ADR-003 — SeaweedFS để kiểm chứng local
+
+**Bài toán dễ hiểu:** cần một kho video chạy local, giữ được dữ liệu và cung cấp những API upload cần thiết, không tốn cloud.
+
+**Phương án đã đối chiếu:** LocalStack, SeaweedFS, Adobe S3Mock và Moto.
+
+**Lựa chọn hiện tại:** SeaweedFS một node cho bước kiểm chứng; chưa xác nhận làm storage chính. Tài liệu mô tả volume local, multipart và CORS nên đây là ứng viên đáng thử.
+
+**Vì sao chưa ưu tiên các hướng khác:** bảng gói LocalStack hiện không có local persistence trong Hobby; S3Mock không kiểm tra chữ ký/thời hạn URL và không chính thức hỗ trợ tái dùng dữ liệu qua restart; persistence của Moto chưa được xác minh. Không coi việc chưa xác minh là bằng chứng Moto không làm được.
+
+**Đánh đổi:** tương thích API S3 không đồng nghĩa tái hiện toàn bộ AWS; thêm một dịch vụ và phải đo tài nguyên thực tế.
+
+**Kiểm chứng:** multipart, resume, CORS, URL tạm, restart giữ dữ liệu, abort và tài nguyên. **Xem xét lại:** bài thử không đạt hoặc cấu hình vượt khả năng máy/quỹ thời gian. [Chi tiết và nguồn đã đối chiếu](../03-research/technical-research-upload.vi.md).
+
+## ADR-004 — Đề xuất bảng job PostgreSQL
+
+**Bài toán dễ hiểu:** cần một sổ công việc bền vững để worker lấy việc và làm lại sau sự cố, đồng thời hạn chế tạo trùng.
+
+**Phương án đã cân nhắc:** bảng job trong PostgreSQL; RabbitMQ + database; SQS + database.
+
+**Đề xuất và lý do:** metadata và job trong cùng PostgreSQL, worker riêng, nhằm giảm số dịch vụ và ghi video/job trong cùng transaction. Giới hạn hai tuần và tải local nhỏ là cơ sở của đề xuất.
+
+**Vì sao chưa ưu tiên broker riêng:** thêm cấu hình, kiểm chứng và khoảng hở giữa ghi database với gửi message; có thể phải dùng outbox. Broker vẫn hữu ích nếu mục tiêu chuyển sang học messaging hoặc yêu cầu giao nhận phức tạp hơn.
+
+**Đánh đổi:** ứng dụng tự làm claim, lease, heartbeat, retry và kiểm soát tiến trình chuyển mã. PostgreSQL không tự biến thành job system hoàn chỉnh. Không khẳng định một DBMS luôn đủ; đề xuất này chưa quyết định toàn bộ nhu cầu dữ liệu.
+
+**Kiểm chứng:** crash/restart, trùng job, mất lease, worker cũ quay lại và công bố READY đúng. **Xem xét lại:** muốn ưu tiên broker, cần nhiều consumer/routing, hoặc quản lý queue tự xây không còn phù hợp. [Thiết kế nháp và nguồn](../03-research/technical-research-jobs.vi.md).
+
+## ADR-005 — Nhiều mức chất lượng và ABR
+
+**Bài toán dễ hiểu:** bản video rõ nhưng nặng có thể không phù hợp mạng yếu; cần trình phát chọn bản phù hợp khi điều kiện mạng thay đổi.
+
+**Các hướng đã thảo luận:** phát một MP4 tương thích theo baseline; hoặc chuẩn bị nhiều mức chất lượng và đóng gói để phát thích ứng.
+
+**Quyết định và lý do:** đã thống nhất hành vi nhiều mức chất lượng và ABR để thực hành media streaming. Dùng clip mẫu 1080p nghiệm thu hai mức 360p/720p; không upscale nguồn thấp hơn.
+
+**Đánh đổi:** tốn thêm CPU, đĩa, thời gian xử lý và phải chuẩn bị output phù hợp cho chuyển chất lượng. Một MP4 vẫn là baseline hợp lệ nếu yêu cầu trải nghiệm đơn giản hơn, nhưng chưa đủ cho mục tiêu ABR của project.
+
+**Còn mở:** các lựa chọn được đề xuất ở ADR-006/007, bitrate và thời lượng segment. Bốn giây mới là điểm bắt đầu dự kiến cho thử nghiệm, chưa là yêu cầu cố định. [Nghiên cứu media](../03-research/technical-research-media.vi.md).
+
+**Kiểm chứng:** phát/tua được, tự chuyển chất lượng trong thử nghiệm mạng và ghi buffering. **Xem xét lại:** kết quả máy thực tế buộc giảm phạm vi; phải ghi nhận rõ thay đổi yêu cầu. [Yêu cầu liên quan](../01-context/requirements-and-constraints.vi.md).
+
+## ADR-006 — Đề xuất FFmpeg và ffprobe
+
+**Bài toán:** cần công cụ chuẩn bị video và đọc thông tin thật trong file để kiểm tra đầu vào/output.
+
+**Phương án:** dùng FFmpeg để chuyển mã và đóng gói, ffprobe để kiểm tra; hoặc thêm Shaka Packager sau bước chuyển mã.
+
+**Đề xuất/lý do:** FFmpeg/ffprobe cho pipeline MVP, giữ số công cụ ít và hỗ trợ các vai trò cần thiết. Chưa cần packager riêng khi chỉ một giao thức, hai mức chất lượng và không có yêu cầu DRM.
+
+**Đánh đổi:** phải quản lý lệnh, tài nguyên, timeout và tiến trình con; một process chuyển mã vẫn có thể chiếm nhiều CPU. Không tuyên bố nhanh hơn phương án khác khi chưa đo.
+
+**Kiểm chứng:** file có/không audio, các mức độ phân giải, output đầy đủ, kill/retry và CPU/RAM. **Xem xét lại:** phát sinh yêu cầu đóng gói chuyên biệt hoặc thử nghiệm không đạt. [So sánh, nguồn và bài thử](../03-research/technical-research-media.vi.md). Trạng thái: đề xuất, chưa pin phiên bản hay chạy thử.
+
+## ADR-007 — Đề xuất HLS và hls.js
+
+**Bài toán:** trình phát trên Chrome cần đọc được nhiều mức chất lượng, tự chọn mức và tua video.
+
+**Phương án:** HLS + hls.js; DASH + player phù hợp như Shaka; cả hai giao thức; hoặc tự viết ABR. Shaka cũng có thể phát HLS.
+
+**Đề xuất/lý do:** HLS + hls.js, dùng thuật toán ABR sẵn có, tập trung kiểm chứng một pipeline. Không chọn DASH đồng thời vì chưa có yêu cầu cần hai giao thức. Shaka vẫn hợp lệ nhưng khả năng nhiều giao thức chưa cần cho MVP; tự viết ABR vượt trọng tâm hiện tại.
+
+**Cấu hình khởi đầu đề xuất:** segment MPEG-TS, tránh thêm file khởi tạo fMP4 ở bản đầu; fMP4 là phương án thay thế hợp lệ. Khoảng 4 giây/segment chỉ dùng bắt đầu đo, bitrate chưa chốt. Không có kết luận hiệu năng giữa các định dạng.
+
+**Đánh đổi:** chưa học triển khai DASH; phụ thuộc môi trường browser và thư viện; vẫn phải chuẩn bị segment đúng và cấu hình CORS/phân phối.
+
+**Kiểm chứng:** Chrome, tua, mạng nhanh/chậm, chất lượng thực sự được phát và buffering. **Xem xét lại:** thêm nền tảng/giao thức hoặc không đạt test. [Nguồn và bài thử](../03-research/technical-research-media.vi.md). Trạng thái: đề xuất, chưa pin phiên bản hay chạy thử.
+
+## ADR-008 — Backend có module và worker riêng
+
+**Bài toán:** tách công việc tốn CPU khỏi request, đồng thời giữ hệ thống đủ nhỏ để triển khai/học trong hai tuần.
+
+**Phương án:** tất cả chạy trong một process; backend và worker riêng nhưng chung codebase/module; hoặc chia nhiều microservice cho upload/video/job.
+
+**Đề xuất/lý do:** phương án giữa, giữ ranh giới trách nhiệm mà giảm cấu hình giao tiếp và vận hành. Worker có thể restart độc lập; chưa chọn ngôn ngữ hoặc số DBMS.
+
+**Đánh đổi:** chia sẻ code/schema cần kỷ luật; chưa luyện triển khai microservices đầy đủ. **Kiểm chứng:** worker lỗi không làm mất job, API vẫn trả trạng thái khi tài nguyên được giới hạn hợp lý. **Xem xét lại:** có nhu cầu triển khai/scale/đội ngũ độc lập thực tế. [Thiết kế tổng thể](../02-design/system-design.vi.md).
+
+## ADR-009 — Đặt chỗ upload và giữ slot qua retry
+
+**Bài toán:** nhiều upload hoàn tất cùng lúc không được vượt 5 job chờ; job đang chạy thất bại cũng không được chen vào hàng đợi đã đầy.
+
+**Phương án:** chỉ đếm backlog lúc tạo phiên; kiểm tra lại lúc complete nhưng có thể từ chối công việc đã nhận; hoặc đặt chỗ bền vững ngay lúc tiếp nhận.
+
+**Đề xuất/lý do:** đặt chỗ trong ngân sách 5 chỗ chờ, chuyển thành job mà không thêm sức chứa. Khi bắt đầu chạy, chuyển sang slot thực thi duy nhất; giữ slot này qua thời gian chờ retry để không tạo hàng đợi vượt giới hạn.
+
+**Đánh đổi:** upload chậm giữ chỗ lâu; retry làm các job sau phải chờ; cần expiration và cập nhật capacity nguyên tử. Cách giữ slot qua retry là phần bổ sung của thiết kế đề xuất, chưa phải kết quả đã kiểm chứng.
+
+**Kiểm chứng:** tạo/complete đồng thời, job lỗi khi đủ 5 chỗ chờ, restart và cleanup không rò reservation/slot. **Xem xét lại:** cần fairness/throughput cao hơn; có thể thiết kế lại retry capacity hoặc admission. [Chi tiết](../02-design/system-design.vi.md).
+
+## ADR-010 — Tách vòng đời video, upload và xử lý
+
+**Bài toán:** một video có thể upload xong nhưng chưa hợp lệ, xử lý nhiều lần hoặc để lại output dở dang. Cần phục hồi mà không làm người dùng thấy nhiều video trùng.
+
+**Phương án:** một bản ghi/trạng thái gộp; hoặc các nhóm video, upload session, job và attempt có liên kết.
+
+**Đề xuất/lý do:** tách các vòng đời, giữ một job logic cho mỗi video/phiên bản, lưu từng attempt và công bố bằng con trỏ đến output đã xác minh. Có thể giải thích từng sự cố mà không ghi đè mất lịch sử lần chạy.
+
+**Đánh đổi:** nhiều bản ghi và quy tắc chuyển trạng thái hơn, cần cập nhật điều phối nguyên tử. Không suy ra mỗi nhóm cần một database; nếu tách kho điều phối phải thiết kế lại tính nhất quán.
+
+**Kiểm chứng:** complete lặp, retry tối đa 3 lần, token cũ bị từ chối, READY không trỏ output dở dang hoặc đã bị dọn. **Xem xét lại:** thay đổi yêu cầu thay nguồn/xử lý lại hoặc chi phí mô hình vượt phạm vi. [Mô hình cụ thể](../02-design/data-and-states.vi.md). Chưa có schema vật lý hoặc kiểm chứng runtime.
+
+## ADR-011 — API điều phối HTTP/JSON và polling
+
+**Bài toán:** browser cần điều khiển upload, quan sát xử lý và phục hồi khi mất phản hồi mà không tạo công việc trùng.
+
+**Phương án:** HTTP/JSON và polling; HTTP kết hợp server-sent events; WebSocket cho cập nhật hai chiều. Với thao tác tạo phiên, có thể tạo lại sau timeout hoặc giữ request key để tìm lại cùng kết quả.
+
+**Đề xuất/lý do:** HTTP/JSON và polling, request key bền vững cho create, complete idempotent theo session. Ghi ý định complete trước khi trả `202` rồi tiếp tục bằng tác vụ điều phối. Đủ cho trạng thái upload/xử lý local và không cần quản lý kết nối cập nhật lâu dài.
+
+**Đánh đổi:** polling thêm request và có độ trễ; phải quản lý key, trạng thái trung gian và recovery đúng. SSE vẫn là lựa chọn nếu sau này cần cập nhật tức thời; WebSocket chưa có nhu cầu hai chiều riêng.
+
+**Kiểm chứng:** mất phản hồi/reload, key cùng/khác payload, hoàn tất khi đóng tab, không gia hạn phiên bằng GET. **Xem xét lại:** nhiều client, độ trễ cập nhật hoặc tải polling không đạt. [Hợp đồng, nguồn HTTP và bài thử](../02-design/api-contract.vi.md). Chưa triển khai endpoint.
+
+## ADR-012 — Chọn bộ công nghệ triển khai ban đầu
+
+**Diễn biến:** đã được ADR-013 thay thế sau khi người dùng cho biết không thích Python và chọn Node.js + TypeScript + Express. Nội dung bên dưới giữ nguyên lý do lựa chọn trước đó để đọc lại, không phải baseline hiện hành.
+
+**Bài toán:** ghép các vai trò đã thiết kế thành một hệ thống triển khai được trên RAM 16 GB/100 GB đĩa trong hai tuần, cân bằng backend và media; chủ dự án học qua chạy thử thay vì phải duyệt từng công nghệ.
+
+**Lựa chọn:** Python/FastAPI; PostgreSQL cho metadata/job; SQLAlchemy/Psycopg/Alembic; worker Python riêng; SeaweedFS chờ kiểm chứng; Boto3; FFmpeg/ffprobe; HLS/hls.js; vanilla TypeScript/Vite; Docker Compose. Media đọc qua API có kiểm tra publication, static frontend do API phục vụ. Chưa pin phiên bản.
+
+**Phương án thay thế:** Java/Spring, Node/TypeScript hoặc Go cho backend; SQLite/RDBMS server khác hoặc nhiều DBMS; broker riêng; framework frontend; direct media read/reverse proxy. [Bảng so sánh và nguồn](technology-selection.vi.md).
+
+**Lý do:** ưu tiên tích hợp và kiểm chứng correctness trong thời gian giới hạn. Một kho điều phối giữ transaction metadata/job; FFmpeg làm việc media; thêm dịch vụ khi có nhu cầu đo được. Chưa có yêu cầu bắt buộc DBMS thứ hai hoặc broker.
+
+**Đánh đổi:** quản lý queue/recovery do ứng dụng chịu trách nhiệm; không luyện Spring/Go/messaging framework trong baseline; media qua API tiêu tốn tài nguyên và cần streaming đúng. Lựa chọn không chứng minh Python/PostgreSQL tốt nhất cho mọi quy mô.
+
+**Kiểm chứng:** các spike storage/database/media và browser, pin phiên bản, đo tài nguyên, sau đó nghiệm thu luồng dọc và lỗi. **Xem xét lại:** tích hợp không đạt, yêu cầu học thay đổi, tài nguyên hoặc thời gian không phù hợp. Giữ ADR-004/006/007/008/009/010/011 làm lý do lịch sử, không xóa các phương án trước đó. Đây là lựa chọn triển khai của agent, không ghi nhận như một lượt người dùng phê duyệt từng sản phẩm.
+
+## ADR-013 — Node.js + TypeScript + Express
+
+**Bài toán/bối cảnh:** lựa chọn ngôn ngữ phải hỗ trợ động lực học trong dự án thực hành. Người dùng không thích Python, đã dùng Java nhiều và chọn rõ Node.js + TypeScript + Express. Baseline trước chưa tính đến sở thích này.
+
+**Quyết định:** dùng Node.js/TypeScript/Express cho API và Node.js/TypeScript process riêng cho worker. Giữ PostgreSQL/job table, SeaweedFS cần kiểm chứng, FFmpeg/ffprobe, HLS/hls.js và Compose từ baseline trước. Chưa pin phiên bản, chưa có benchmark.
+
+**Thư viện phụ trợ do agent chọn:** Express 5 + Zod; Knex/pg và Knex migrations; AWS SDK for JavaScript v3; Vitest/Playwright; `child_process.spawn` cho media. Không đổi ngầm Express thành NestJS/Fastify. Chưa dùng ORM; cần nhìn rõ transaction/locking trong phần học job/recovery.
+
+**Phương án/lý do thay đổi:** Python/FastAPI được rút do không phù hợp sở thích; Java/Spring không phải trải nghiệm mới người dùng muốn; Go/Rust vẫn là lựa chọn kỹ thuật có thể thực hiện nhưng không được người dùng ưu tiên. Không có kết luận ngôn ngữ nào tốt hơn nói chung; yêu cầu upload/job/media không bắt buộc Python.
+
+**Đánh đổi:** Express cần khai báo validation/error/OpenAPI riêng; TypeScript không thay runtime validation. Phải giữ event loop không bị chặn, dùng stream với backpressure và quản lý process FFmpeg đúng. Async/Promise không làm công việc bền vững; trạng thái vẫn phải lưu database.
+
+**Kiểm chứng:** kiểm tra transaction cùng connection, claim/race/retry, SDK multipart/presign/CORS, streaming và child process/heartbeat, sau đó chạy các spike/acceptance đã có. **Xem xét lại:** bằng chứng tích hợp/tài nguyên cho thấy cần điều chỉnh; không tự đổi ngôn ngữ trái lựa chọn người dùng. [Baseline cập nhật và nguồn](technology-selection.vi.md).
+
+## ADR-014 — Tổ chức tài liệu và bàn giao Luna
+
+**Bài toán:** nhiều file ở root, thiết kế vẫn có điểm chưa đủ cụ thể để code, và chủ dự án cần đọc lại bằng diagram/bằng chứng sau khi triển khai.
+
+**Phương án:** giữ file phẳng và giao toàn project một lần; hoặc nhóm docs theo bối cảnh/thiết kế/nghiên cứu/quyết định/triển khai, có index và chia mốc kiểm chứng.
+
+**Quyết định/lý do:** chọn phương án nhóm docs, chuyển và sửa liên kết các cặp EN/VI. Mermaid dùng một nguồn chung trong repo để version cùng code và tránh hai bản hình lệch nhau; chưa cần tạo file Figma hay ảnh vẽ thủ công. Plan M0–M7 có đầu ra, phụ thuộc và gate; Luna đã audit chỉ đọc, reviewer giữ vai trò kiểm tra kết quả.
+
+**Đánh đổi:** đường dẫn cũ thay đổi; liên kết nội bộ được sửa, đường dẫn cũ bên ngoài cần chuyển sang docs index. Mermaid cần viewer hỗ trợ. Cặp EN/VI vẫn cần đồng bộ khi thay thiết kế. Các số lease/bitrate/part size trong handoff là mặc định khởi đầu, không phải số đo hoặc yêu cầu người dùng đã duyệt từng chi tiết.
+
+**Kiểm chứng:** kiểm tra local links và parser Mermaid; runtime gates chưa chạy. **Xem xét lại:** tài liệu quá lớn cần tách từng ADR hoặc cần SVG cho nơi không render Mermaid. [Index](../README.md), [plan](../05-implementation/implementation-plan.vi.md), [handoff](../05-implementation/luna-handoff.md).

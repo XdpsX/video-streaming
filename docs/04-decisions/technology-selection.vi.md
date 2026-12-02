@@ -1,0 +1,104 @@
+# Lựa chọn công nghệ cho bản triển khai đầu tiên
+
+**Ngày:** 01/12/2026; cập nhật M1 ngày 02/12/2026. **Trạng thái:** đã cập nhật theo lựa chọn rõ ràng của người dùng: Node.js + TypeScript + Express cho backend. Baseline Python trước đó được thay thế ở ADR-013, giữ lịch sử trong ADR-012. Pin M0 và M1 đã cố định; kiểm chứng tích hợp rộng và benchmark vẫn còn thiếu.
+
+[Thiết kế](../02-design/system-design.vi.md) · [API](../02-design/api-contract.vi.md) · [Nhật ký quyết định](technical-decisions.vi.md) · [Bản tiếng Anh](technology-selection.md).
+
+## 1. Bộ công nghệ ban đầu
+
+### Pin ban đầu tại M0
+
+Các pin chính xác dưới đây đã được ghi vào manifest/lockfile theo các nhánh phát hành ổn định còn hỗ trợ. Chưa phải tất cả đều được kiểm tra runtime. Node 24 vẫn là nhánh LTS và khớp Node 24.22.1 cài trong máy. Tag Compose là pin phiên bản, chưa xác minh digest của image.
+
+| Thành phần | Pin ban đầu |
+|---|---|
+| Node | `24.22.1` (`node:24.22.1-bookworm-slim`) |
+| PostgreSQL | `postgres:18.6` |
+| SeaweedFS | `chrislusf/seaweedfs:4.55` |
+| Express | `5.3.0` |
+| TypeScript / TSX | `5.9.3` / `4.23.0` |
+| pg / @types/pg | `8.23.1` / `8.23.1` |
+| Vite | `8.4.0` |
+| ESLint / typescript-eslint | `10.16.0` / `8.74.0` |
+| AWS SDK S3 / presigner | `3.1182.0` / `3.1182.0` |
+
+`package-lock.json` ghi đầy đủ dependency bắc cầu. Xem [runbook M0](../05-implementation/runbook.md) và [báo cáo thực nghiệm](../05-implementation/experiments/m0-environment.md) để biết lệnh và giới hạn kiểm chứng.
+
+### Pin database M1
+
+- Knex `3.3.0` và pg `8.23.1`, được ghim trong `packages/db/package.json` và `package-lock.json`.
+- Runner migration gọi API migration của Knex. ESM loader của CLI lỗi với runtime Node 24 trong M1; lỗi và cách thay thế được ghi tại [thực nghiệm M1](../05-implementation/experiments/m1-database.md).
+
+| Vai trò | Lựa chọn | Vì sao có mặt |
+|---|---|---|
+| Backend API | Node.js + TypeScript + Express 5; Zod kiểm tra request | HTTP/JSON, router, validation và middleware lỗi; OpenAPI cần được khai báo/kiểm tra riêng |
+| Database điều phối | PostgreSQL | Video, upload, part, job, attempt, reservation và idempotency mapping cần transaction/khóa/ràng buộc duy nhất |
+| Truy cập database | Knex + pg; Knex migrations | Query builder/SQL rõ ràng, transaction và lịch sử thay đổi schema; chưa dùng ORM |
+| Hàng đợi công việc | Bảng job PostgreSQL | Cùng transaction với metadata, chưa thêm broker riêng |
+| Worker | Node.js + TypeScript, process riêng, chung module nghiệp vụ với API | Claim, heartbeat, retry, reconciliation và điều khiển process media |
+| Object storage | SeaweedFS một node, có volume | Ứng viên đã chọn để kiểm chứng API S3 multipart/presigned/persistence; việc dùng chính thức phụ thuộc kết quả |
+| Client storage | AWS SDK for JavaScript v3: `@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner` | Gọi API S3 và ký URL; phải kiểm chứng với endpoint SeaweedFS, không giả định mọi hành vi giống AWS |
+| Xử lý media | FFmpeg + ffprobe | Kiểm tra, chuyển mã, đóng gói và kiểm tra output |
+| Playback | HLS VOD + hls.js, H.264/AAC, segment MPEG-TS ban đầu | Một pipeline ABR hai mức để kiểm chứng trên Chrome |
+| Giao diện | HTML/CSS + TypeScript, Vite; không thêm framework UI ở bản đầu | Ít màn hình, tập trung upload/resume/status/playback; build static assets |
+| Chạy local | Docker Compose trên Docker/WSL2 | Khởi động API, worker, PostgreSQL và storage với cấu hình có thể lặp lại |
+| Quan sát | Log có cấu trúc + request/video/job/attempt ID, thời gian và số đo tài nguyên | Điều tra lỗi và ghi kết quả thực nghiệm trước khi thêm monitoring stack |
+
+Kiểm thử dự kiến dùng Vitest cho logic/integration và Playwright cho các luồng Chrome. Chỉ viết test cho hành vi/race/recovery thực sự cần bảo vệ, không biến tài liệu thành hàng loạt test hình thức.
+
+Nguồn về khả năng công cụ: [Express 5](https://expressjs.com/en/5x/api.html), [Zod](https://zod.dev/), [Knex transaction](https://knexjs.org/guide/transactions.html), [Knex migrations](https://knexjs.org/guide/migrations.html), [pg transaction](https://node-postgres.com/features/transactions), [AWS SDK JS v3](https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/javascript_s3_code_examples.html), [Vitest](https://vitest.dev/guide/), [Vite](https://vite.dev/guide/), [Compose](https://docs.docker.com/compose/). Các lý do phù hợp với project là đánh giá thiết kế, không phải số đo hiệu năng.
+
+## 2. Vì sao Node.js + TypeScript + Express?
+
+| Phương án | Lý do cân nhắc | Vì sao chọn/chưa chọn hiện tại |
+|---|---|---|
+| Python/FastAPI | Baseline trước ưu tiên tích hợp API và orchestration | Đã bỏ vì người dùng không thích Python; sở thích học tập bị bỏ sót khi chọn ban đầu |
+| Java/Spring Boot | Phù hợp nếu mục tiêu chính là học hệ sinh thái Java/Spring | Người dùng muốn đổi khỏi Java để có trải nghiệm mới |
+| Node.js/TypeScript/Express | Người dùng chọn rõ ràng; TypeScript dùng cả API, worker và frontend | Chọn làm baseline hiện tại, khớp động lực học và các vai trò đã thiết kế |
+| Go | Có thể xây API/worker bằng binary và mô hình concurrency riêng | Chưa có yêu cầu triển khai hoặc hiệu năng đo được khiến Go cần thiết |
+
+Express được chọn theo yêu cầu người dùng, không đổi ngầm sang NestJS/Fastify. Chưa có benchmark chứng minh ngôn ngữ/framework nào nhanh nhất. Transcoding do FFmpeg process thực hiện; thời gian chuyển mã phải đo với cùng cấu hình, không suy ra từ ngôn ngữ backend.
+
+API/worker dùng I/O bất đồng bộ; không gọi `spawnSync`, đọc cả video vào RAM hoặc làm việc CPU dài trực tiếp trong event loop. Transaction dùng cùng connection/transaction handle từ đầu đến cuối, không trộn lệnh ngoài transaction qua pool. Knex là query builder/migration; dùng SQL rõ ràng cho claim, row lock và cập nhật có điều kiện, chưa thêm ORM để che các cơ chế đang học. Express cần middleware validation/error và tài liệu OpenAPI được khai báo rõ; không giữ giả định FastAPI tự sinh chúng.
+
+Không dùng Promise, timer hoặc task trong RAM thay cho job bền vững. Worker chạy bằng entrypoint riêng; các tác vụ điều phối vẫn dùng database làm nguồn sự thật. Dùng `child_process.spawn` với mảng argument và không qua shell để điều khiển FFmpeg, kèm timeout, log giới hạn và thu hồi process group trong Linux container. Heartbeat tiếp tục trong lúc chờ process media. [Node child process](https://nodejs.org/api/child_process.html).
+
+## 3. Vì sao một PostgreSQL, chưa thêm DBMS?
+
+| Phương án | Đánh giá theo bài toán hiện tại |
+|---|---|
+| PostgreSQL | Chọn cho metadata và job; ràng buộc, transaction và row locking phù hợp với thiết kế điều phối |
+| SQLite | Tốt cho nhiều ứng dụng local đơn giản; project muốn thực hành API/worker cùng ghi và claim công việc theo mô hình server database |
+| Một RDBMS server khác như MySQL | Là phương án thay thế hợp lệ; chưa có ràng buộc hệ sinh thái hay phép đo cần chuyển sang nó. Chưa thực hiện so sánh hiệu năng |
+| Thêm document DB, Redis hoặc search engine | Chưa có nhu cầu document độc lập, cache có số đo, hoặc tìm kiếm trong MVP để biện minh thêm dịch vụ |
+
+PostgreSQL có cơ chế `SKIP LOCKED` cho truy cập bảng dạng queue; SQLite nhấn mạnh mô hình embedded/local và có giới hạn về ghi đồng thời. [PostgreSQL](https://www.postgresql.org/docs/current/sql-select.html), [SQLite](https://www.sqlite.org/whentouse.html).
+
+Đây là lựa chọn một DBMS **cho bản đầu**, không phải nguyên tắc cấm nhiều DBMS. Object storage không thay database metadata, và queue là một vai trò hiện đang được bảng job đảm nhiệm. Nếu thêm một DBMS/broker, cần chỉ rõ chủ sở hữu dữ liệu, nguồn sự thật và cách xử lý ghi giữa hai hệ thống.
+
+## 4. Những thành phần chưa thêm
+
+- RabbitMQ/SQS/Redis queue/Celery: giữ các phương án đã nghiên cứu, chưa triển khai vì bảng job đang đáp ứng vai trò đã thiết kế. Broker/outbox trở thành bài mở rộng nếu đổi trọng tâm học hoặc yêu cầu.
+- React/Vue/Next.js: chưa cần cho vài màn hình và UI tối giản; vanilla TypeScript vẫn phải tách module upload/state/player để dễ hiểu.
+- Nginx/CDN/cache: chưa thêm cho bản đầu. API cung cấp đường đọc media có kiểm tra publication và đọc stream từ storage; phạm vi local 1–3 viewer được dùng kiểm chứng. Vì media đi qua API nên phải ghi nhận chi phí băng thông/tài nguyên của phương án này, không coi đây là thiết kế phân phối production.
+- Kubernetes, Kafka, Elasticsearch và monitoring stack riêng: chưa có vai trò bắt buộc trong các yêu cầu hiện tại.
+
+Đường đọc media phải giới hạn theo video/attempt đã công bố và danh sách resource hợp lệ; private storage không cho browser tự GET nguồn/output tạm. Frontend static build có thể do API phục vụ để giảm số service runtime. Truyền media phải streaming/bounded memory, hỗ trợ headers cần thiết và request hủy, không đọc toàn bộ video vào RAM.
+
+## 5. Cách đóng gói local
+
+Đề xuất 4 service runtime: `api`, `worker`, `postgres`, `storage`. API và worker chung codebase, có thể dùng chung image với command khác nhau. Static frontend được build trước rồi API phục vụ; Vite dev server chỉ dùng khi phát triển UI.
+
+PostgreSQL và storage có volume riêng. Worker có vùng tạm riêng, dọn được; startup không tự xóa volume. API và storage chỉ publish port cần thiết lên loopback máy host. Browser dùng endpoint storage truy cập được từ host, worker dùng endpoint nội bộ; URL đã ký không được đổi hostname tùy tiện.
+
+Không cài toàn bộ tool trực tiếp vào Windows nếu container có thể đáp ứng. Phải kiểm tra quyền Docker trước khi chạy spike; lần đọc Docker API trước bị từ chối nên chưa biết khả năng runtime thực tế. Chưa tạo container hay sửa cấu hình máy trong bước lựa chọn này.
+
+## 6. Cửa kiểm chứng trước khi coi baseline là hoạt động
+
+1. Chọn Node LTS còn hỗ trợ và bản ổn định tương thích; pin Node/Express/TypeScript/PostgreSQL/SeaweedFS/FFmpeg cùng thư viện, commit lockfile và image tag/digest. Không chép số phiên bản của trang docs vào cấu hình hoặc dùng `latest` như cam kết tái lập.
+2. Spike storage: multipart ít nhất 3 part, presigned PUT, CORS/ETag, expire/tamper, restart giữ object/phiên, abort và nguồn lực.
+3. Spike database: transaction/unique key, claim đồng thời, chuyển reservation/slot và restart giữ job; test bằng PostgreSQL thật trong local, không thay bằng SQLite rồi suy ra cùng hành vi khóa.
+4. Spike media: clip ngắn có/không tiếng, hai mức, HLS/Chrome, seek và throttling; ghi CPU/RAM/đĩa và cấu hình encoder.
+5. Sau khi các nền tảng đạt, dựng luồng dọc upload → job → playback; thêm recovery/race/cleanup và bằng chứng nghiệm thu theo từng bước.
+
+Nếu spike không đạt, ghi rõ thất bại, phương án thay thế và lý do đổi trong nhật ký. Không coi một công nghệ đã chọn là đã chứng minh đúng.

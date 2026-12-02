@@ -1,0 +1,22 @@
+{
+  "name": "@video-streaming/db",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "migrate:latest": "node --env-file-if-exists=../../.env ./scripts/migrate.mjs",
+    "test": "npm run migrate:latest && node --env-file-if-exists=../../.env --import tsx --test test/admission.test.ts"
+  },
+  "dependencies": {
+    "knex": "3.3.0",
+    "pg": "8.23.1"
+  }
+}

@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>M0 SeaweedFS multipart spike</title>
+    <style>
+      body { font: 16px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 48rem; padding: 0 1rem; }
+      button { margin: .25rem; padding: .5rem .75rem; }
+      pre { background: #f3f4f6; overflow-wrap: anywhere; padding: 1rem; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <h1>SeaweedFS M0 multipart browser spike</h1>
+    <p>Creates a 10.25 MiB deterministic object from three browser PUT requests and checks ETag visibility, byte integrity, URL signature rejection and expiry.</p>
+    <p><button id="upload">Run three-part upload</button> <button id="negative">Check tampered and expired URLs</button> <button id="persistence">Check last object (after storage restart)</button> <button id="cleanup">Clean up last object</button></p>
+    <pre id="output">Ready. Run the multipart upload before testing persistence.</pre>
+    <script type="module">
+      const output = document.querySelector('#output');
+      let lastId;
+      const log = (value) => { output.textContent = `${new Date().toISOString()} ${value}\n${output.textContent}`; };
+      const partBytes = [5 * 1024 * 1024, 5 * 1024 * 1024, 256 * 1024];
+      const partData = [65, 66, 67];
+      const readStorageError = async (response) => {
+        const body = await response.text();
+        const document = new DOMParser().parseFromString(body, 'application/xml');
+        const code = document.querySelector('Error > Code')?.textContent?.trim();
+        const message = document.querySelector('Error > Message')?.textContent?.trim();
+        return { code, message, body };
+      };
+
+      const expectRejected = async (url, label, isExpectedError) => {
+        const response = await fetch(url, { method: 'PUT', body: 'must-not-be-accepted' });
+        if (response.ok) throw new Error(`${label}: unexpectedly accepted (HTTP ${response.status})`);
+        const error = await readStorageError(response);
+        if (!isExpectedError(response.status, error)) {
+          throw new Error(`${label}: unexpected rejection (HTTP ${response.status}, code=${error.code ?? 'missing'}, message=${error.message ?? error.body.slice(0, 200)})`);
+        }
+        return `${label}: expected rejection (HTTP ${response.status}, ${error.code}${error.message ? `: ${error.message}` : ''})`;
+      };
+
+      document.querySelector('#upload').addEventListener('click', async () => {
+        try {
+          const session = await (await fetch('/api/start', { method: 'POST' })).json();
+          lastId = session.id;
+          const parts = [];
+          for (let index = 0; index < session.parts.length; index += 1) {
+            const entry = session.parts[index];
+            const bytes = new Uint8Array(partBytes[index]).fill(partData[index]);
+            const result = await fetch(entry.url, { method: 'PUT', body: bytes });
+            const etag = result.headers.get('ETag');
+            if (!result.ok || !etag) throw new Error(`Part ${entry.number}: HTTP ${result.status}, ETag=${etag}`);
+            parts.push({ PartNumber: entry.number, ETag: etag });
+            log(`Part ${entry.number} uploaded; browser exposed ETag ${etag}`);
+          }
+          const complete = await fetch(`/api/complete/${lastId}`, {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ parts }),
+          });
+          if (!complete.ok) throw new Error(`Complete failed: HTTP ${complete.status} ${await complete.text()}`);
+          const integrity = await (await fetch(`/api/check/${lastId}`)).json();
+          if (!integrity.persisted) throw new Error(`Byte comparison failed: ${JSON.stringify(integrity)}`);
+          log(`PASS: three browser parts completed; ${integrity.bytes} bytes match SHA-256 ${integrity.actualSha256}`);
+        } catch (error) {
+          log(`FAIL: ${error}`);
+        }
+      });
+
+      document.querySelector('#negative').addEventListener('click', async () => {
+        try {
+          const urls = await (await fetch('/api/negative-urls')).json();
+          const tamperedResult = await expectRejected(
+            urls.tampered,
+            'Tampered signature',
+            (status, error) => status === 403 && error.code === 'SignatureDoesNotMatch',
+          );
+          log(tamperedResult);
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          log(await expectRejected(
+            urls.expiresSoon,
+            'Expired signature',
+            (status, error) => (status === 400 || status === 403)
+              && (error.code === 'ExpiredPresignRequest'
+                || (error.code === 'AccessDenied' && /request has expired/i.test(error.message ?? ''))),
+          ));
+        } catch (error) {
+          log(`FAIL: ${error}`);
+        }
+      });
+
+      document.querySelector('#persistence').addEventListener('click', async () => {
+        if (!lastId) return log('Run the multipart upload first.');
+        try {
+          const result = await (await fetch(`/api/check/${lastId}`)).json();
+          if (!result.persisted) throw new Error(JSON.stringify(result));
+          log(`PASS: object still exists and matches after storage restart (${result.bytes} bytes)`);
+        } catch (error) {
+          log(`FAIL: ${error}`);
+        }
+      });
+
+      document.querySelector('#cleanup').addEventListener('click', async () => {
+        if (!lastId) return log('Nothing to clean up.');
+        try {
+          const result = await fetch(`/api/session/${lastId}`, { method: 'DELETE' });
+          if (!result.ok) throw new Error(`Cleanup failed: HTTP ${result.status}`);
+          log('Cleaned only the last identified spike upload/object.');
+          lastId = undefined;
+        } catch (error) {
+          log(`FAIL: ${error}`);
+        }
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "name": "@video-streaming/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b",
+    "dev": "tsx watch src/main.ts",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@video-streaming/db": "*",
+    "express": "5.3.0"
+  }
+}

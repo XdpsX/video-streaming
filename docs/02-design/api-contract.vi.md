@@ -1,0 +1,106 @@
+# Hợp đồng API — Bản nháp MVP
+
+**Trạng thái:** hợp đồng dự kiến cho Express/TypeScript, có [bản nháp OpenAPI 3.1](../../apps/api/openapi.yaml). HTTP route chưa triển khai. Endpoint, trường và mã lỗi cần kiểm chứng cùng schema/storage; xem [kế hoạch](../05-implementation/implementation-plan.vi.md) và mặc định trong handoff.
+
+[Thiết kế dữ liệu](data-and-states.vi.md) · [Thiết kế tổng thể](system-design.vi.md) · [Nhật ký quyết định](../04-decisions/technical-decisions.vi.md) · [Bản tiếng Anh](api-contract.md).
+
+## 1. Cách hiểu
+
+API là thỏa thuận giữa trang web và backend: gửi yêu cầu gì, nhận gì, khi nào phải chờ và làm gì nếu mất phản hồi. Metadata đi qua API; byte upload đi thẳng đến storage. Các đường dẫn dưới đây là đề xuất của project, không phải API chuẩn của S3.
+
+Đề xuất dùng HTTP/JSON cho điều phối, polling trạng thái trong MVP. Tham khảo ngữ nghĩa HTTP và định dạng lỗi chuẩn: [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html), [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html). Các quy tắc nghiệp vụ bên dưới là thiết kế riêng của project.
+
+## 2. Các thao tác
+
+Tiền tố API: `/api/v1`.
+
+| Method và đường dẫn | Mục đích / dữ liệu chính | Thành công |
+|---|---|---|
+| `POST /upload-sessions` | Tạo video/phiên và reservation; gửi tên hiển thị, tên file, kích thước byte, nhận diện file và header `Idempotency-Key` | `201` với video ID, session ID, trạng thái và URL theo dõi; phiên có thể còn CREATING |
+| `GET /upload-sessions/{id}` | Đọc trạng thái phiên, hạn, kích thước part và liên kết thao tác còn được phép | `200`; không gia hạn phiên bằng thao tác đọc |
+| `POST /upload-sessions/{id}/part-urls` | Xin URL tạm cho danh sách part number hợp lệ, chỉ khi UPLOADING và còn hạn | `200` với URL, method, headers bắt buộc và thời điểm hết hạn cho từng part |
+| `PUT /upload-sessions/{id}/parts/{number}` | Báo nhận part: gửi ETag/kích thước; API đối chiếu storage trước khi ghi xác nhận. Không gửi byte video vào endpoint này | `200` với part đã xác nhận; lặp cùng receipt không tạo bản ghi mới |
+| `GET /upload-sessions/{id}/parts` | Đọc các part storage thực sự có, đối chiếu receipt khi resume | `200` với danh sách part và thông tin đủ để tìm phần thiếu; không gia hạn hoặc complete |
+| `POST /upload-sessions/{id}/heartbeat` | Báo client vẫn đang upload; gia hạn có điều kiện khi phiên chưa hết hạn | `200` với thời điểm hoạt động/hết hạn mới |
+| `POST /upload-sessions/{id}/complete` | Ghi ý định COMPLETING/nhận quyền bền vững, xác minh receipt/storage dưới quyền hiện tại rồi điều phối complete; kiểm tra sơ bộ trước đó không thay kiểm tra cuối | `202` khi còn hoàn tất/đối soát; `200` khi phiên đã COMPLETED |
+| `GET /videos` | Danh sách video và trạng thái, phân trang bằng cursor với giới hạn server | `200` |
+| `GET /videos/{id}` | Đọc trạng thái, bước xử lý, số attempt, lỗi và có thể xem hay chưa | `200`, kể cả khi job thất bại; lỗi job nằm trong nội dung phản hồi |
+| `GET /videos/{id}/playback` | Xin mô tả playback của output đã công bố | `200` với manifest URL khi READY; `409 VIDEO_NOT_READY` nếu còn chờ/xử lý |
+
+`202` không có nghĩa video đã xử lý xong; chỉ xác nhận yêu cầu đã được ghi nhận để tiếp tục. `201` tạo tài nguyên phiên cũng chưa có nghĩa storage sẵn sàng nhận part. Browser kiểm tra trạng thái trước bước tiếp theo.
+
+Storage URL do backend cấp được browser gọi bằng method/headers đi kèm (thường là PUT cho part). CORS cần cho phép browser đọc ETag. S3 có các thao tác multipart riêng; không gửi header `Idempotency-Key` của API ứng dụng sang storage trừ khi chữ ký thực sự yêu cầu. [Tài liệu S3 multipart](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html).
+
+## 3. Ví dụ đi hết một luồng
+
+1. Browser tạo một request key và lưu cùng metadata local trước khi `POST /upload-sessions`.
+2. Nhận `video_id=V1`, `session_id=U1`, theo dõi U1 đến UPLOADING. Server quyết định part size/count; client không tự chọn số part ngoài phạm vi.
+3. Xin URL các part cần gửi, upload vào storage rồi báo receipt. Nếu mất phản hồi upload/receipt, đọc danh sách part để kiểm tra trước khi gửi lại.
+4. Khi đã đủ part, gọi complete. Nếu nhận `202`, theo dõi phiên/video; không liên tục gọi complete để thúc đẩy xử lý.
+5. Video chuyển QUEUED → PROCESSING → READY. Khi READY, xin playback và gắn player vào manifest URL.
+
+Ví dụ phản hồi trạng thái video:
+
+```json
+{
+  "video_id": "V1",
+  "state": "PROCESSING",
+  "stage": "TRANSCODING",
+  "attempt_count": 1,
+  "max_attempts": 3,
+  "can_play": false,
+  "error": null,
+  "poll_after_seconds": 2
+}
+```
+
+Hai giây là ví dụ, chưa phải lịch polling đã chốt. Không hiển thị phần trăm xử lý chính xác nếu chưa đo được; ưu tiên bước và trạng thái đúng. Client giảm tần suất khi tab ẩn và backoff khi lỗi; polling GET không giữ upload sống.
+
+## 4. Gọi lại an toàn và resume
+
+- **Tạo phiên:** cùng `Idempotency-Key` và cùng nội dung trả lại cùng tài nguyên với `200` khi replay; không lấy thêm reservation. Cùng key nhưng nội dung khác trả `409 IDEMPOTENCY_CONFLICT`. Lưu mapping đủ vòng đời phiên và khả năng replay, không chỉ trong RAM; thời hạn lưu metadata cụ thể còn mở.
+- **Part receipt:** một khóa `(session_id, part_number)`; receipt lặp được chấp nhận nếu vẫn đúng với storage. Receipt khác cần đối chiếu phiên/storage, không âm thầm coi là cùng dữ liệu. Chỉ chấp nhận ghi receipt khi UPLOADING còn hạn.
+- **Complete:** mỗi phiên có một ý định complete logic. Gọi lặp trả trạng thái hiện có; không gọi complete storage đồng thời hay tạo job mới. `202` chỉ trả sau khi ý định đã commit. Tác vụ điều phối/đối soát nhẹ của backend hoặc worker tiếp tục việc hoàn tất, không phụ thuộc browser còn mở.
+- **Mất mạng sau thao tác ghi:** client không biết thành công hay thất bại; hỏi lại trạng thái hoặc dùng đúng khóa thao tác cũ. Không tạo khóa mới chỉ vì timeout.
+- **Reload:** khôi phục session ID/request key từ local, đọc trạng thái/part, chọn lại file nếu cần và xác minh đúng nội dung trước khi gửi phần thiếu. Quy tắc fingerprint cụ thể còn mở; metadata tên/size chỉ là kiểm tra sơ bộ.
+- **URL part hết hạn:** hỏi trạng thái; nếu phiên còn sống, xin URL mới cho phần thiếu. Không kéo dài phiên đã EXPIRED. Dừng cấp URL/receipt khi COMPLETING; URL đã phát/request đang bay cần được đối soát nếu làm complete thất bại.
+
+`Idempotency-Key` là quy ước đề xuất của API này. HTTP POST tự nó không bảo đảm gọi lại an toàn; phải triển khai quy tắc lưu và đối chiếu phía server.
+
+## 5. Lỗi rõ ràng để UI xử lý
+
+Đề xuất trả `application/problem+json` với trường chuẩn và các extension `code`, `retryable`, `request_id`. `retryable` hướng dẫn cách phục hồi có điều kiện, không có nghĩa client được gửi lại mọi POST vô hạn. Không trả token nội bộ, signed URL hoặc stack trace trong chi tiết lỗi.
+
+| HTTP / code | Ý nghĩa | Client làm gì |
+|---|---|---|
+| `400 INVALID_REQUEST` | JSON/trường sai hoặc thiếu | Sửa yêu cầu |
+| `413 FILE_TOO_LARGE` | Kích thước khai báo hoặc kiểm tra thực vượt giới hạn | Chọn file nhỏ hơn |
+| `422 INVALID_PART` | Part number/size hoặc receipt không khớp | Đọc lại part, xử lý phần sai |
+| `404 NOT_FOUND` | ID không tồn tại hoặc metadata đã được dọn | Không tiếp tục mù với ID này |
+| `410 UPLOAD_EXPIRED` | Phiên được biết là đã hết hạn | Báo người dùng, tạo phiên mới khi muốn upload lại |
+| `409 INVALID_STATE` | Thao tác không hợp lệ ở trạng thái hiện tại | Đọc lại trạng thái |
+| `409 IDEMPOTENCY_CONFLICT` | Cùng key cho nội dung khác | Sửa lỗi quản lý key, không retry nguyên yêu cầu |
+| `409 VIDEO_NOT_READY` | Video chưa có output được phép xem | Theo dõi video, không gọi media URL đoán được |
+| `503 CAPACITY_FULL` | Chưa có reservation mới hoặc tài nguyên tiếp nhận không đủ | Chờ rồi thử lại với backoff; phiên đã nhận không bị mất |
+| `503 STORAGE_UNAVAILABLE` | Lỗi storage tạm thời | Đọc trạng thái thao tác, retry có giới hạn |
+
+Server có thể trả `Retry-After` cho lỗi tạm thời khi có thời gian chờ phù hợp. Input media sai được worker phát hiện sau upload là video/job FAILED với lỗi như `UNSUPPORTED_MEDIA`, không biến mọi lần GET trạng thái thành HTTP lỗi.
+
+## 6. Playback và ranh giới nội bộ
+
+Đề xuất playback response có `video_id`, `processing_version`, `attempt_id`, `protocol`, `manifest_url`; chỉ trả khi READY. Nếu URL đọc có hạn thì thêm `expires_at` và quy tắc gia hạn, chưa chốt cơ chế phân phối.
+
+Điểm đọc media phải ràng buộc với video/attempt đã công bố, chỉ cho phép file thuộc output hợp lệ; không nhận object key tùy ý từ client. READY cũ không được trỏ sang attempt bị cleanup. Chưa chốt đường dẫn media/proxy hoặc cơ chế direct read.
+
+Claim/heartbeat job, publish READY, retry và cleanup là thao tác nội bộ, không phải endpoint công khai cho browser. MVP chưa có endpoint người dùng xóa video, thay nguồn hoặc retry job thủ công. Không thêm WebSocket/broker chỉ để hiển thị trạng thái.
+
+## 7. Bài kiểm chứng và bước tiếp theo
+
+- Mất phản hồi tạo phiên rồi replay cùng key vẫn chỉ một video/session/reservation.
+- Mất phản hồi part/complete, reload và URL hết hạn đều phục hồi được theo quy tắc trên.
+- GET không gia hạn upload; heartbeat muộn không hồi sinh phiên hết hạn.
+- Complete trả `202` sau commit và vẫn tiếp tục khi đóng tab/restart API.
+- Video FAILED trả được trạng thái có lý do; playback chưa READY bị từ chối.
+- Kiểm tra CORS và media read thật trên Chrome, không chỉ gọi API bằng SDK.
+
+Chưa có API chạy được. Bước tiếp theo: tổng hợp lựa chọn công nghệ theo vai trò và thiết kế hiện có, chốt phương án triển khai cùng rủi ro kiểm chứng; sau đó viết schema/OpenAPI cụ thể và prototype đầu tiên.
