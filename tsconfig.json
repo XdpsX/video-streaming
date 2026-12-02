@@ -4,6 +4,8 @@
     { "path": "./apps/api" },
     { "path": "./apps/worker" },
     { "path": "./packages/core" },
-    { "path": "./packages/db" }
+    { "path": "./packages/db" },
+    { "path": "./packages/storage" },
+    { "path": "./apps/web/tsconfig.build.json" }
   ]
 }

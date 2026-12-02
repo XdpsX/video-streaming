@@ -3,10 +3,8 @@ info:
   title: Video Streaming API
   version: 0.1.0
   description: >-
-    Partial draft contract for the local VOD project. Only session creation,
-    session read and video status are described here; user-facing routes are
-    not implemented. Before implementing each operation, complete and align its
-    schema, statuses and errors with docs/02-design/api-contract.md.
+    Local VOD upload coordination API. Completion, processing status, playback
+    and publication routes are planned separately.
 servers:
   - url: http://localhost:3000/api/v1
 paths:
@@ -23,6 +21,7 @@ paths:
             minLength: 1
             maxLength: 200
       requestBody:
+        description: JSON payload is limited to 16 KiB.
         required: true
         content:
           application/json:
@@ -30,7 +29,7 @@ paths:
               $ref: '#/components/schemas/CreateUploadSessionRequest'
       responses:
         '201':
-          description: Video and upload session created.
+          description: Video and session created; session can still be CREATING while storage initialization is pending.
           content:
             application/json:
               schema:
@@ -50,11 +49,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '503':
-          description: No waiting-capacity token is available.
+          description: No waiting-capacity token, insufficient storage-volume headroom, or storage initialization is unavailable.
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '413':
+          $ref: '#/components/responses/Problem'
   /upload-sessions/{sessionId}:
     get:
       operationId: getUploadSession
@@ -68,15 +69,161 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [session_id, video_id, state, expires_at, part_size]
+                required: [session_id, video_id, state, status_url, expires_at, declared_size, part_size, part_count]
                 properties:
                   session_id: { type: string, format: uuid }
                   video_id: { type: string, format: uuid }
                   state: { type: string, enum: [CREATING, UPLOADING, COMPLETING, COMPLETED, EXPIRING, EXPIRED, FAILED] }
                   expires_at: { type: string, format: date-time }
                   part_size: { type: integer, minimum: 1 }
+                  declared_size: { type: integer, minimum: 1, maximum: 500000000 }
+                  part_count: { type: integer, minimum: 1, maximum: 30 }
+                  status_url: { type: string, format: uri-reference }
         '404':
           $ref: '#/components/responses/Problem'
+  /upload-sessions/{sessionId}/part-urls:
+    post:
+      operationId: createPartUrls
+      summary: Create short-lived direct-to-storage URLs for upload parts
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        description: JSON payload is limited to 16 KiB.
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [part_numbers]
+              properties:
+                part_numbers:
+                  type: array
+                  minItems: 1
+                  maxItems: 10
+                  uniqueItems: true
+                  items: { type: integer, minimum: 1, maximum: 30 }
+      responses:
+        '200':
+          description: URLs expiring within both 300 seconds and the remaining session lifetime.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [parts]
+                properties:
+                  parts:
+                    type: array
+                    items:
+                      type: object
+                      required: [part_number, method, url, required_headers, expires_at]
+                      properties:
+                        part_number: { type: integer, minimum: 1, maximum: 30 }
+                        method: { type: string, const: PUT }
+                        url: { type: string, format: uri }
+                        required_headers: { type: object, additionalProperties: { type: string } }
+                        expires_at: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /upload-sessions/{sessionId}/parts/{partNumber}:
+    put:
+      operationId: reportPartReceipt
+      summary: Verify a stored part and persist its receipt
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - in: path
+          name: partNumber
+          required: true
+          schema: { type: integer, minimum: 1, maximum: 30 }
+      requestBody:
+        description: JSON payload is limited to 16 KiB.
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [etag, size]
+              properties:
+                etag: { type: string, minLength: 1, maxLength: 1024 }
+                size: { type: integer, minimum: 1, maximum: 16777216 }
+      responses:
+        '200':
+          description: Storage-verified receipt; identical repeated reports are safe.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [part_number, etag, size, confirmed]
+                properties:
+                  part_number: { type: integer }
+                  etag: { type: string }
+                  size: { type: integer }
+                  confirmed: { type: boolean, const: true }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /upload-sessions/{sessionId}/parts:
+    get:
+      operationId: getUploadParts
+      summary: Reconcile receipts with actual uploaded storage parts
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: Actual stored parts; this read does not renew expiration or complete the upload.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [parts, missing_part_numbers]
+                properties:
+                  parts:
+                    type: array
+                    items:
+                      type: object
+                      required: [part_number, etag, size, confirmed]
+                      properties:
+                        part_number: { type: integer, minimum: 1, maximum: 30 }
+                        etag: { type: string }
+                        size: { type: integer, minimum: 1, maximum: 16777216 }
+                        confirmed: { type: boolean }
+                  missing_part_numbers:
+                    type: array
+                    items: { type: integer, minimum: 1, maximum: 30 }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /upload-sessions/{sessionId}/heartbeat:
+    post:
+      operationId: heartbeatUploadSession
+      summary: Extend the inactivity deadline of a live upload session
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: Session activity and renewed 24-hour inactivity deadline.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session_id, last_activity_at, expires_at]
+                properties:
+                  session_id: { type: string, format: uuid }
+                  last_activity_at: { type: string, format: date-time }
+                  expires_at: { type: string, format: date-time }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /videos/{videoId}:
     get:
       operationId: getVideoStatus

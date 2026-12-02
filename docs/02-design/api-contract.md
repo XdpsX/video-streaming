@@ -1,6 +1,6 @@
 # API Contract — MVP Draft
 
-**Status:** Intended HTTP behavior for Express/TypeScript. The running API currently exposes only `/health/live` and `/health/ready`; no user-facing routes below are implemented. The [OpenAPI 3.1 draft](../../apps/api/openapi.yaml) currently defines only session creation, session read and video status. This Markdown explains semantics; before implementing a route, align its complete fields/statuses/errors in OpenAPI and keep that schema the detailed HTTP contract. The table below includes additional proposed operations not yet covered by the draft.
+**Status:** The initial create/read/part-URL/receipt/list/heartbeat operations are implemented in Express; completion, video status, playback and publication remain intended behavior. The [OpenAPI 3.1 schema](../../apps/api/openapi.yaml) is the detailed HTTP contract.
 
 [Data model](data-and-states.md) · [System design](system-design.md) · [Decisions](../04-decisions/technical-decisions.md) · [Vietnamese version](api-contract.vi.md).
 
@@ -56,7 +56,19 @@ Example status response:
 
 Two seconds is the initial visible-tab polling interval, not a measured or permanent value. Do not claim exact progress percentages without measurement. Slow polling in hidden tabs and back off on errors; status reads do not keep uploads alive.
 
-## 4. Safe repetition and resume
+## 4. Initial multipart upload behavior
+
+- Create requests are limited to 16 KiB JSON and include `title`, `filename`, `declared_size`, `identity_algorithm: sha256`, and a lowercase SHA-256 digest. The API rejects files above 500,000,000 bytes with `413 FILE_TOO_LARGE`.
+- Before a new admission, the API checks free space on the mounted SeaweedFS data volume. It requires at least 10 GiB. If that volume cannot be inspected, intake fails closed with `503 STORAGE_UNAVAILABLE`; an identical idempotency replay does not need a new reservation or a new disk check.
+- Admission commits the video, session, deterministic `sources/{sessionId}/source` key and one capacity token before storage initialization. A 120-second database-time owner lease fences initialization. The API lists multipart uploads for the exact source key before creating one, so a replay can attach an existing upload after a lost response. Storage calls are outside database transactions and have bounded timeouts.
+- The server derives part count from the 16 MiB part size and declared size. It issues at most ten URLs per request, each valid for no more than 300 seconds or the remaining session lifetime, whichever is shorter. The browser sends at most two PUTs at once.
+- A receipt is accepted only when `ListParts` reports the same current ETag and byte size and the part size matches the server-derived value. An identical report is safe to repeat; a different report returns `422 INVALID_PART` for storage reconciliation. Receipts and URLs are unavailable after expiration or outside `UPLOADING`.
+- `GET` session and parts do not renew expiration. Part listing reflects actual storage; it marks an item confirmed only when the persisted receipt matches. Heartbeat extends a still-live `UPLOADING` session to 24 hours from database time.
+- Signed URLs use the browser-reachable SeaweedFS endpoint at signing time. The API does not rewrite their host. SeaweedFS CORS exposes `ETag` to the configured API/Vite origins.
+
+These operations do not complete multipart uploads, create jobs, invoke FFmpeg or mark a video READY. The upload UI keeps the session open after all current parts are verified.
+
+## 5. Safe repetition and resume
 
 - **Creation:** replaying the same `Idempotency-Key`/payload returns the same resource with `200`, without another reservation. Different payload returns `409 IDEMPOTENCY_CONFLICT`. Persist the key/fingerprint mapping and tombstone for the project lifetime unless an explicitly scoped reset is requested; never keep idempotency only in RAM.
 - **Receipt:** unique `(session_id, part_number)`; identical valid receipts may repeat. Different receipts require reconciliation, not silent equivalence. Accept writes only while unexpired UPLOADING.
@@ -69,7 +81,7 @@ Two seconds is the initial visible-tab polling interval, not a measured or perma
 
 The browser sends at most two part PUTs concurrently and requests URLs in small batches. Retry transport errors with bounded backoff, then expose pause/resume rather than retrying forever. During active upload, heartbeat about every 30 seconds; status polling does not renew the session. Poll visibly around every two seconds initially, slow down in hidden tabs and back off on errors. These are starting values to validate, not measurements.
 
-## 5. Errors
+## 6. Errors
 
 Propose `application/problem+json` with standard fields and `code`, `retryable`, `request_id` extensions. `retryable` indicates conditional recovery, not unlimited automatic POST replay. Exclude internal tokens, signed URLs and stack traces from error details.
 
@@ -88,7 +100,7 @@ Propose `application/problem+json` with standard fields and `code`, `retryable`,
 
 Use `Retry-After` when appropriate for temporary failure. Invalid media found asynchronously becomes FAILED video/job with a code such as `UNSUPPORTED_MEDIA`; status reads still return its resource representation.
 
-## 6. Playback and internal boundary
+## 7. Playback and internal boundary
 
 Propose playback fields `video_id`, `processing_version`, `attempt_id`, `protocol`, `manifest_url`, only when READY. Add `expires_at`/renewal rules if reads use expiring URLs; delivery remains open.
 
@@ -96,7 +108,7 @@ Use a fixed route such as `/media/:videoId/:attemptId/*resource`. Media reads bi
 
 Job claim/heartbeat, READY publication, retry and cleanup are internal operations, not browser endpoints. No user-facing deletion, source replacement or manual job retry in MVP. Do not add WebSockets/a broker solely for status updates.
 
-## 7. Validation and next steps
+## 8. Validation and next steps
 
 - Lost creation response plus same-key replay yields one video/session/reservation.
 - Part/completion response loss, reload and URL expiration recover correctly.
@@ -105,4 +117,4 @@ Job claim/heartbeat, READY publication, retry and cleanup are internal operation
 - Failed video status remains readable; premature playback is rejected.
 - Exercise actual Chrome CORS/media reads, not just SDK calls.
 
-The API process currently runs only liveness/readiness routes and checks PostgreSQL readiness. User-facing operations above remain unimplemented. Before a route is built, complete the OpenAPI schema for that operation and align response fields/statuses/errors with this document. The [implementation plan](../05-implementation/implementation-plan.md) tracks the execution gate.
+The API currently runs liveness/readiness and the initial upload operations above. Completion and later processing routes remain unimplemented. Complete the OpenAPI schema for each operation before building it and align statuses/errors with this document. The [implementation plan](../05-implementation/implementation-plan.md) tracks review gates.

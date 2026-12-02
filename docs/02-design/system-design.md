@@ -1,6 +1,6 @@
 # System Design — Initial Synthesis
 
-**Status:** The current code has Express liveness/readiness endpoints, a worker scaffold and a static Vite placeholder. PostgreSQL claim and migration-rollback corrections pass the isolated regression suite and await independent review. SeaweedFS multipart, signature/expiry, CORS/ETag and restart-persistence checks are accepted for the tested local configuration. All other user-facing flow below is intended design. See [progress](../05-implementation/progress.md), [storage evidence](../05-implementation/experiments/local-runtime-and-storage.md) and [database correction evidence](../05-implementation/experiments/database-admission-corrections.md).
+**Status:** Express runs liveness/readiness and the initial upload-session/part/heartbeat routes. PostgreSQL admission, a SeaweedFS S3 adapter and a minimal React direct uploader have passed initial real Chrome, PostgreSQL and SeaweedFS checks; independent review is pending. Resume, completion, processing, playback and publication remain intended design. See [progress](../05-implementation/progress.md), [storage evidence](../05-implementation/experiments/local-runtime-and-storage.md), [database correction evidence](../05-implementation/experiments/database-admission-corrections.md) and [initial upload evidence](../05-implementation/experiments/upload-initial-upload.md).
 
 [Requirements](../01-context/requirements-and-constraints.md) · [Decision log](../04-decisions/technical-decisions.md) · [Vietnamese version](system-design.vi.md).
 
@@ -10,10 +10,10 @@ See the shared [architecture and flow diagrams](diagrams.md). Media delivery is 
 
 | Role | Responsibility | Current technology status |
 |---|---|---|
-| Web page | Upload, resume, status and playback UI | Intended: React + TypeScript + Vite; currently a static placeholder, with no React dependency or UI flow |
-| Backend API | HTTP coordination, validation, status and published-media reads | Node.js + TypeScript + Express; currently only liveness/readiness routes |
-| Durable data store | Video/session/job records | PostgreSQL 18.6 and Knex schema/admission code exist; claim and rollback fixes pass regression checks and await independent review |
-| Object storage | Source/output bytes | SeaweedFS 4.55 local configuration passed the recorded browser checks; application upload routes are not implemented |
+| Web page | Upload, resume, status and playback UI | React + TypeScript + Vite now hashes in a Web Worker and uploads parts directly; reload/resume is not yet accepted |
+| Backend API | HTTP coordination, validation, status and published-media reads | Node.js + TypeScript + Express exposes initial upload coordination routes; completion and media reads are unimplemented |
+| Durable data store | Video/session/job records | PostgreSQL 18.6 and Knex admission, ownership and receipt code exist; job/complete lifecycle is not implemented |
+| Object storage | Source/output bytes | SeaweedFS 4.55 S3 adapter supports multipart initiation, part validation/listing, signing and source streaming; initial browser upload passed CORS/ETag and receipt checks |
 | Worker | Long-running work | Separate Node.js/TypeScript process is scaffolded; job claiming, FFmpeg/ffprobe and recovery are not implemented |
 | Media delivery endpoint | Serve playlists/segments | Intended publication-checked API streaming route; not implemented or verified |
 
@@ -21,7 +21,7 @@ These are logical responsibilities, not a request for extra services. The API an
 
 ### Planned frontend boundaries
 
-Use React components to render screens and current state. Keep multipart upload/retry/resume in an upload module; calculate full-file identity incrementally in a browser Web Worker with bounded memory so hashing does not block the UI thread. A player module owns hls.js setup, events and cleanup. This browser Web Worker is neither the backend media worker nor a Node.js `worker_threads` process. This is intended design; `apps/web` currently contains only a Vite placeholder. Its `index.html` text still names a milestone and must be replaced when the React shell is implemented.
+Use React components to render screens and current state. The initial upload UI uses an upload module for bounded retries and at most two concurrent part PUTs; it calculates full-file identity incrementally in a browser Web Worker with bounded memory. Reload/reselection identity checks and a player module remain later work. This browser Web Worker is neither the backend media worker nor a Node.js `worker_threads` process.
 
 ## 2. A video's journey
 
@@ -38,7 +38,7 @@ Content validation may run inside the asynchronous job to avoid holding the API 
 
 ## 3. Logical data groups
 
-See [data and state design](data-and-states.md) for fields, guarded transitions and atomic changes. The PostgreSQL/Knex migration is the current physical baseline; because the admission/claim and rollback findings remain unresolved, it is not yet accepted as a correct implementation.
+See [data and state design](data-and-states.md) for fields, guarded transitions and atomic changes. The PostgreSQL/Knex migration is the current physical baseline; admission/claim and rollback corrections passed isolated regression tests and independent review. See [correction evidence](../05-implementation/experiments/database-admission-corrections.md).
 
 The table below explains responsibilities; physical table/constraint details are in the migration and data model.
 
@@ -66,11 +66,11 @@ Video PROCESSING includes validation and retry waiting for an already started jo
 
 ### Five waiting jobs and one execution slot
 
-**Design:** reserve a waiting-capacity token for each admitted upload. Upload reservations not yet executing plus queued jobs never exceed five. Starting a job transfers its reservation to the single execution slot. Expired/failed sessions release reservations only through guarded state transitions. The implementation now rejects claims without exactly one waiting reservation and has a passing isolated migration up/rollback/up check; independent review is pending. See [correction evidence](../05-implementation/experiments/database-admission-corrections.md).
+**Design:** reserve a waiting-capacity token for each admitted upload. Upload reservations not yet executing plus queued jobs never exceed five. Starting a job transfers its reservation to the single execution slot. Expired/failed sessions release reservations only through guarded state transitions. The implementation rejects claims without exactly one waiting reservation and passes isolated migration up/rollback/up checks; these corrections also passed independent review. See [correction evidence](../05-implementation/experiments/database-admission-corrections.md).
 
 An executing job retains its execution slot through RETRY_WAIT until another attempt or terminal completion; it does not rejoin a full five-job waiting budget. This preserves limits but makes later jobs wait during transient failures. Bounded retries/timeouts limit slot occupation; timing requires validation.
 
-Protect reservation transfers/releases with transactions/locking or equivalent coordination. An unlocked count followed by creation is insufficient under concurrent requests. A PostgreSQL/Knex physical schema exists; its missing-reservation claim and rollback defects remain under review.
+Protect reservation transfers/releases with transactions/locking or equivalent coordination. An unlocked count followed by creation is insufficient under concurrent requests. A PostgreSQL/Knex physical schema exists with regression fixes for missing-reservation claims and migration rollback.
 
 ## 5. Failure and recovery
 
@@ -90,7 +90,7 @@ Reconciliation is a lightweight periodic application/worker task, not automatica
 ## 6. Remaining design and verification work
 
 - Current [technology baseline](../04-decisions/technology-selection.md): Node.js/TypeScript API/worker, Express API, PostgreSQL metadata/jobs; no second DBMS/microservices required by current needs.
-- The claim and migration-rollback fixes are implemented; complete independent review before implementing upload routes.
+- The claim and migration-rollback fixes passed independent review. Initial upload passed real browser evidence; independent implementation review is the next gate before resume work.
 - Recorded browser checks verified storage multipart, CORS/ETag, signature/expiry rejection and restart persistence. Resume-after-reload and resource measurements remain unverified; media behavior is not tested yet.
 - Implement and verify the selected publication-checked API streaming route for published output. A directly readable bucket/prefix requires separate staging protection; hiding a URL alone is insufficient.
 - Complete the OpenAPI contract before implementing each route; test the initial media/worker timing defaults and disk admission limits against real fixtures/resources.

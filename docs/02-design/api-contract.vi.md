@@ -1,6 +1,6 @@
 # Hợp đồng API — Bản nháp MVP
 
-**Trạng thái:** Hành vi HTTP dự kiến cho Express/TypeScript. API đang chạy hiện chỉ có `/health/live` và `/health/ready`; chưa triển khai route người dùng nào bên dưới. [Bản nháp OpenAPI 3.1](../../apps/api/openapi.yaml) hiện chỉ khai báo tạo session, đọc session và trạng thái video. Markdown giải thích semantics; trước khi triển khai route, phải đồng bộ đầy đủ field/status/error trong OpenAPI và dùng schema đó làm hợp đồng HTTP chi tiết. Bảng dưới có các thao tác dự kiến chưa được OpenAPI mô tả.
+**Trạng thái:** Các thao tác ban đầu gồm tạo/đọc session, xin URL part, báo receipt, liệt kê part và heartbeat đã có trong Express. Complete, trạng thái video, playback và publication vẫn là hành vi dự kiến. [OpenAPI 3.1](../../apps/api/openapi.yaml) là hợp đồng HTTP chi tiết.
 
 [Thiết kế dữ liệu](data-and-states.vi.md) · [Thiết kế tổng thể](system-design.vi.md) · [Nhật ký quyết định](../04-decisions/technical-decisions.vi.md) · [Bản tiếng Anh](api-contract.md).
 
@@ -56,7 +56,19 @@ Ví dụ phản hồi trạng thái video:
 
 Hai giây là khoảng polling ban đầu khi tab hiển thị, chưa phải số đo hay giá trị cố định. Không hiển thị phần trăm xử lý chính xác nếu chưa đo được; ưu tiên bước và trạng thái đúng. Client giảm tần suất khi tab ẩn và backoff khi lỗi; polling GET không giữ upload sống.
 
-## 4. Gọi lại an toàn và resume
+## 4. Hành vi multipart upload ban đầu
+
+- Request tạo session giới hạn JSON 16 KiB, gồm `title`, `filename`, `declared_size`, `identity_algorithm: sha256` và SHA-256 chữ thường. API từ chối file lớn hơn 500.000.000 byte bằng `413 FILE_TOO_LARGE`.
+- Trước admission mới, API kiểm tra dung lượng trống trên volume dữ liệu SeaweedFS được mount; cần tối thiểu 10 GiB. Nếu không đọc được volume, intake fail closed với `503 STORAGE_UNAVAILABLE`. Replay cùng idempotency key không cần reservation mới hoặc kiểm tra dung lượng mới.
+- Transaction admission ghi video, session, key xác định `sources/{sessionId}/source` và một capacity token trước khi khởi tạo multipart trong storage. Lease owner theo database time kéo dài 120 giây bảo vệ bước khởi tạo. API liệt kê upload multipart có đúng source key trước khi tạo upload mới, nên replay có thể gắn lại upload sau khi mất response. Lời gọi storage ở ngoài transaction và có timeout hữu hạn.
+- Server tự tính số part từ part size 16 MiB và dung lượng khai báo. Mỗi lần chỉ cấp tối đa 10 URL; hạn URL không quá 300 giây hoặc thời gian còn lại của session. Browser chỉ gửi đồng thời tối đa hai PUT.
+- Chỉ nhận receipt nếu `ListParts` trả đúng ETag hiện tại và số byte, đồng thời size khớp giá trị server tính. Gửi lặp receipt giống nhau an toàn; receipt khác trả `422 INVALID_PART` để yêu cầu đối chiếu storage. Session hết hạn hoặc không ở `UPLOADING` không được cấp URL/nhận receipt.
+- GET session/parts không gia hạn expiration. Danh sách part phản ánh storage thật; part chỉ được đánh dấu confirmed khi receipt lưu trong DB khớp. Heartbeat gia hạn session `UPLOADING` còn hạn lên 24 giờ tính theo database time.
+- URL ký dùng endpoint SeaweedFS mà browser truy cập được ngay lúc ký; API không sửa hostname của URL. CORS SeaweedFS cho phép các origin API/Vite đã cấu hình và expose `ETag`.
+
+Các thao tác này chưa complete multipart, tạo job, chạy FFmpeg hoặc đánh dấu video READY. Sau khi xác minh các part hiện có, UI vẫn giữ session ở trạng thái upload.
+
+## 5. Gọi lại an toàn và resume
 
 - **Tạo phiên:** cùng `Idempotency-Key` và cùng nội dung trả lại cùng tài nguyên với `200` khi replay; không lấy thêm reservation. Cùng key nhưng nội dung khác trả `409 IDEMPOTENCY_CONFLICT`. Giữ mapping key/fingerprint và tombstone trong vòng đời project, trừ khi có scoped reset được chỉ định rõ; không chỉ lưu trong RAM.
 - **Part receipt:** một khóa `(session_id, part_number)`; receipt lặp được chấp nhận nếu vẫn đúng với storage. Receipt khác cần đối chiếu phiên/storage, không âm thầm coi là cùng dữ liệu. Chỉ chấp nhận ghi receipt khi UPLOADING còn hạn.
@@ -69,7 +81,7 @@ Hai giây là khoảng polling ban đầu khi tab hiển thị, chưa phải s�
 
 Browser gửi tối đa hai part PUT đồng thời và xin URL theo batch nhỏ. Retry lỗi truyền tải với backoff hữu hạn, sau đó hiển thị pause/resume thay vì thử mãi. Khi đang upload, heartbeat khoảng 30 giây; polling trạng thái không gia hạn session. Ban đầu poll khoảng hai giây khi tab đang hiển thị, giảm nhịp khi tab ẩn và backoff khi lỗi. Đây là giá trị khởi đầu cần kiểm chứng, không phải số đo.
 
-## 5. Lỗi rõ ràng để UI xử lý
+## 6. Lỗi rõ ràng để UI xử lý
 
 Đề xuất trả `application/problem+json` với trường chuẩn và các extension `code`, `retryable`, `request_id`. `retryable` hướng dẫn cách phục hồi có điều kiện, không có nghĩa client được gửi lại mọi POST vô hạn. Không trả token nội bộ, signed URL hoặc stack trace trong chi tiết lỗi.
 
@@ -88,7 +100,7 @@ Browser gửi tối đa hai part PUT đồng thời và xin URL theo batch nhỏ
 
 Server có thể trả `Retry-After` cho lỗi tạm thời khi có thời gian chờ phù hợp. Input media sai được worker phát hiện sau upload là video/job FAILED với lỗi như `UNSUPPORTED_MEDIA`, không biến mọi lần GET trạng thái thành HTTP lỗi.
 
-## 6. Playback và ranh giới nội bộ
+## 7. Playback và ranh giới nội bộ
 
 Đề xuất playback response có `video_id`, `processing_version`, `attempt_id`, `protocol`, `manifest_url`; chỉ trả khi READY. Nếu URL đọc có hạn thì thêm `expires_at` và quy tắc gia hạn, chưa chốt cơ chế phân phối.
 
@@ -96,7 +108,7 @@ Dùng route cố định, ví dụ `/media/:videoId/:attemptId/*resource`. Đọ
 
 Claim/heartbeat job, publish READY, retry và cleanup là thao tác nội bộ, không phải endpoint công khai cho browser. MVP chưa có endpoint người dùng xóa video, thay nguồn hoặc retry job thủ công. Không thêm WebSocket/broker chỉ để hiển thị trạng thái.
 
-## 7. Bài kiểm chứng và bước tiếp theo
+## 8. Bài kiểm chứng và bước tiếp theo
 
 - Mất phản hồi tạo phiên rồi replay cùng key vẫn chỉ một video/session/reservation.
 - Mất phản hồi part/complete, reload và URL hết hạn đều phục hồi được theo quy tắc trên.
@@ -105,4 +117,4 @@ Claim/heartbeat job, publish READY, retry và cleanup là thao tác nội bộ, 
 - Video FAILED trả được trạng thái có lý do; playback chưa READY bị từ chối.
 - Kiểm tra CORS và media read thật trên Chrome, không chỉ gọi API bằng SDK.
 
-Process API hiện chỉ có liveness/readiness và kiểm tra readiness PostgreSQL. Các thao tác người dùng ở trên chưa triển khai. Trước khi code route, hoàn chỉnh OpenAPI cho thao tác đó và đồng bộ response field/status/error với tài liệu này. [Kế hoạch](../05-implementation/implementation-plan.vi.md) ghi cổng triển khai.
+API hiện có liveness/readiness và các thao tác upload ban đầu nêu trên. Complete và các route xử lý video về sau chưa triển khai. Hoàn thiện OpenAPI cho từng thao tác trước khi code và đồng bộ status/error với tài liệu này. [Kế hoạch](../05-implementation/implementation-plan.vi.md) ghi các cổng review.

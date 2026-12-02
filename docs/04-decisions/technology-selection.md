@@ -1,6 +1,6 @@
 # Technology Selection for the Initial Implementation
 
-**Status:** Node.js + TypeScript + Express is the accepted backend baseline (ADR-013); React + TypeScript + Vite is the accepted frontend baseline (ADR-016). Runtime, database and storage versions are pinned. Environment/storage acceptance is recorded; database admission corrections pass the isolated regression suite and await independent review. Broad integration validation and benchmarks remain incomplete.
+**Status:** Node.js + TypeScript + Express is the accepted backend baseline (ADR-013); React + TypeScript + Vite is the accepted frontend baseline (ADR-016). Runtime, database and storage versions are pinned. Environment/storage and initial-upload checks are recorded; database admission corrections passed isolated regression tests and independent review. Resume, completion/recovery, broad media integration and benchmarks remain incomplete.
 
 [Design](../02-design/system-design.md) · [API](../02-design/api-contract.md) · [Decisions](technical-decisions.md) · [Vietnamese version](technology-selection.vi.md).
 
@@ -21,6 +21,9 @@ These exact pins were selected from supported stable release lines and written i
 | Vite | `8.4.0` |
 | ESLint / typescript-eslint | `10.16.0` / `8.74.0` |
 | AWS SDK S3 / presigner | `3.1182.0` / `3.1182.0` |
+| React / React DOM | `19.3.1` / `19.3.1` |
+| React type definitions | `@types/react` `19.3.3`; `@types/react-dom` `19.3.0` |
+| Incremental browser SHA-256 | `js-sha256` `1.0.0` |
 
 `package-lock.json` is the exact transitive dependency record. See the [local runbook](../05-implementation/runbook.md) and [experiment](../05-implementation/experiments/local-runtime-and-storage.md) for commands and verification boundaries.
 
@@ -40,11 +43,11 @@ These exact pins were selected from supported stable release lines and written i
 | Storage SDK | AWS SDK for JavaScript v3: `@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner` | S3 operations/signing; verify SeaweedFS endpoint behavior |
 | Media processing | FFmpeg + ffprobe | Inspection, transcoding, packaging and output validation |
 | Playback | HLS VOD + hls.js, H.264/AAC, initially MPEG-TS | One two-level ABR pipeline on Chrome |
-| UI | React + TypeScript + Vite | Accepted baseline; build static assets for Express. No React dependency or UI behavior is implemented yet |
+| UI | React + TypeScript + Vite | Initial direct uploader is implemented and serves as static assets from Express; reload/resume and completion remain incomplete |
 | Local runtime | Docker Compose on Docker/WSL2 | Reproducible API/worker/PostgreSQL/storage configuration |
 | Observability | Structured logs with request/video/job/attempt IDs and timing/resource measurements | Investigate failures and record experiments before adding a monitoring stack |
 
-Plan Vitest for meaningful logic/integration checks and Playwright for Chrome flows. Protect behavior/races/recovery rather than writing superficial tests for every document detail.
+Workspace suites use Node's built-in test runner with isolated PostgreSQL schemas and real SeaweedFS where integration behavior requires it. The initial upload was also checked in real Chrome through a temporary DevTools session; no Playwright dependency is installed. Protect behavior, races and recovery rather than writing superficial tests for every document detail.
 
 Tool capability sources: [Express 5](https://expressjs.com/en/5x/api.html), [Zod](https://zod.dev/), [Knex transactions](https://knexjs.org/guide/transactions.html), [Knex migrations](https://knexjs.org/guide/migrations.html), [pg transactions](https://node-postgres.com/features/transactions), [AWS SDK JS v3](https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/javascript_s3_code_examples.html), [Vitest](https://vitest.dev/guide/), [Vite](https://vite.dev/guide/), [Compose](https://docs.docker.com/compose/). Project fit is a design assessment, not a performance measurement.
 

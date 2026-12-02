@@ -1,6 +1,6 @@
 # Thiết kế dữ liệu và trạng thái
 
-**Trạng thái:** Đã có schema vật lý PostgreSQL/Knex và service admission/claim trong `packages/db/`. Sửa đổi claim và rollback migration đạt test PostgreSQL trong schema cô lập, đang chờ review độc lập. Xem [lần chạy ban đầu](../05-implementation/experiments/database-admission.md), [finding gốc](../05-implementation/experiments/database-admission-review.md) và [bằng chứng sửa lỗi](../05-implementation/experiments/database-admission-corrections.md). HTTP route và các chuyển trạng thái vòng đời sau vẫn chưa triển khai.
+**Trạng thái:** Đã có admission PostgreSQL/Knex, quyền sở hữu khởi tạo session, receipt part được đối chiếu storage và các route upload ban đầu của Express. Sửa lỗi database đã qua review độc lập. Complete multipart, tạo job và các chuyển trạng thái vòng đời tiếp theo chưa triển khai. Xem [bằng chứng database](../05-implementation/experiments/database-admission-corrections.md) và [bằng chứng upload ban đầu](../05-implementation/experiments/upload-initial-upload.md).
 
 [Thiết kế tổng thể](system-design.vi.md) · [Nhật ký quyết định](../04-decisions/technical-decisions.vi.md) · [Bản tiếng Anh](data-and-states.md).
 
@@ -23,7 +23,7 @@ Người dùng upload `chuyen-di.mp4`. Hệ thống tạo video `V1`, phiên upl
 | Processing attempt | `attempt_id`, `job_id`, `attempt_number`, `state`, `output_prefix`, `temp_location`, `started_at`, `finished_at`, `encoder_settings`, `validation_result`, `error` | Tách output từng lần chạy, lưu thông số và kết quả thực nghiệm |
 | Capacity | 5 waiting token có `holder_type`, `holder_id`; 1 execution slot có `job_id` và thông tin điều phối | Bảo vệ giới hạn tiếp nhận và thực thi; không chỉ đếm trạng thái khi không có khóa |
 
-`revision` là số phiên bản bản ghi để phát hiện cập nhật dựa trên dữ liệu cũ; `owner_token`/`operation_token` nhận diện quyền thực hiện hiện tại. PostgreSQL/Knex lưu các trường này; hành vi lock/claim có điều kiện vẫn cần sửa theo review hiện tại.
+`revision` là số phiên bản bản ghi để phát hiện cập nhật dựa trên dữ liệu cũ; `owner_token`/`operation_token` nhận diện quyền thực hiện hiện tại. Source key của session mới được suy ra xác định từ UUID và commit trước khi khởi tạo storage. Admission PostgreSQL/Knex ghi một capacity token trong cùng transaction; job claim chuyển reservation nguyên tử. Có bằng chứng regression/review ở các liên kết trên.
 
 Metadata nhận từ client là khai báo, chưa phải thông tin media đã xác minh. Kích thước thực, thời lượng, codec và độ phân giải được ghi từ kiểm tra file. Chỉ tên/kích thước/thời gian sửa không chứng minh chắc chắn cùng file. ETag không mặc định là checksum nội dung.
 
@@ -38,6 +38,7 @@ Metadata nhận từ client là khai báo, chưa phải thông tin media đã x�
 | Nhận diện file | Dùng SHA-256 toàn file. Browser tính incremental ngoài UI thread với bộ nhớ hữu hạn; lưu thuật toán/digest, tính và so lại sau khi người dùng chọn lại file. Sau khi ghép, server stream để tính digest trước khi xử lý media. Sai digest là lỗi kết thúc. |
 | Hoạt động upload | Heartbeat khoảng 30 giây khi đang upload; receipt đã xác nhận có thể cập nhật hoạt động, thao tác đọc thì không. Hết hạn sau 24 giờ không hoạt động; không hồi sinh session đã hết hạn. |
 | URL part | Thời hạn ban đầu 5 phút và không vượt quyền upload còn lại của session. Đối soát request đang bay và trạng thái storage quanh complete/expire. |
+| Receipt ban đầu | Chỉ nhận receipt khi SeaweedFS `ListParts` trả đúng ETag hiện tại và số byte do server tính. Gửi lặp cùng receipt là idempotent; receipt xung đột cần đối chiếu lại storage. |
 | Quyền complete | Ghi ý định CREATING/COMPLETING bền vững trước side effect storage. Lấy quyền complete có điều kiện trước bước xác minh part cuối mang tính quyết định. Lease ban đầu 120 giây, gia hạn khoảng 20 giây với timeout storage hữu hạn. Đối soát trước khi gọi lại thao tác complete/abort còn mơ hồ. |
 | Admission | Năm reservation bền vững bao gồm upload đang diễn ra và job chờ. Chuyển session → job → một execution slot trong transaction; không dùng cách đếm rồi chèn khi chưa khóa. Chỉ nhận upload khi đĩa còn tối thiểu 10 GiB trống và output có giới hạn; ghi lại số đo thực tế. |
 
@@ -133,4 +134,4 @@ Cleanup cần bản ghi hoặc trường tiến độ riêng và quyền sở h�
 - RETRY_WAIT giữ slot, không rò reservation khi restart/thất bại/hết hạn.
 - Không có READY trỏ vào file thiếu, attempt bị dọn hoặc output của lần chạy cũ.
 
-HTTP route và các transition vòng đời sau chưa triển khai. Các giá trị thời gian/xử lý trên là mặc định ban đầu, chờ kiểm chứng tích hợp và media thật.
+Resume/complete và các transition vòng đời sau chưa triển khai. Các giá trị thời gian/xử lý trên là mặc định ban đầu, chờ kiểm chứng tích hợp và media thật.

@@ -1,6 +1,6 @@
 # Lựa chọn công nghệ cho bản triển khai đầu tiên
 
-**Trạng thái:** Node.js + TypeScript + Express là baseline backend đã chốt (ADR-013); React + TypeScript + Vite là baseline frontend đã chốt (ADR-016). Pin runtime, storage và thư viện database đã cố định. Môi trường/storage đã nghiệm thu; sửa đổi database admission đạt suite hồi quy trong schema cô lập và đang chờ review độc lập. Kiểm chứng tích hợp rộng và benchmark vẫn còn thiếu.
+**Trạng thái:** Node.js + TypeScript + Express là baseline backend đã chốt (ADR-013); React + TypeScript + Vite là baseline frontend đã chốt (ADR-016). Pin runtime, database và storage đã cố định. Môi trường/storage và upload ban đầu đã có bằng chứng; sửa đổi database admission đã qua suite hồi quy trong schema cô lập và review độc lập. Resume, complete/recovery, tích hợp media rộng và benchmark vẫn còn thiếu.
 
 [Thiết kế](../02-design/system-design.vi.md) · [API](../02-design/api-contract.vi.md) · [Nhật ký quyết định](technical-decisions.vi.md) · [Bản tiếng Anh](technology-selection.md).
 
@@ -21,6 +21,9 @@ Các pin chính xác dưới đây đã được ghi vào manifest/lockfile theo
 | Vite | `8.4.0` |
 | ESLint / typescript-eslint | `10.16.0` / `8.74.0` |
 | AWS SDK S3 / presigner | `3.1182.0` / `3.1182.0` |
+| React / React DOM | `19.3.1` / `19.3.1` |
+| React type definitions | `@types/react` `19.3.3`; `@types/react-dom` `19.3.0` |
+| Incremental browser SHA-256 | `js-sha256` `1.0.0` |
 
 `package-lock.json` ghi đầy đủ dependency bắc cầu. Xem [runbook local](../05-implementation/runbook.md) và [báo cáo thực nghiệm](../05-implementation/experiments/local-runtime-and-storage.md) để biết lệnh và giới hạn kiểm chứng.
 
@@ -40,11 +43,11 @@ Các pin chính xác dưới đây đã được ghi vào manifest/lockfile theo
 | Client storage | AWS SDK for JavaScript v3: `@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner` | Gọi API S3 và ký URL; phải kiểm chứng với endpoint SeaweedFS, không giả định mọi hành vi giống AWS |
 | Xử lý media | FFmpeg + ffprobe | Kiểm tra, chuyển mã, đóng gói và kiểm tra output |
 | Playback | HLS VOD + hls.js, H.264/AAC, segment MPEG-TS ban đầu | Một pipeline ABR hai mức để kiểm chứng trên Chrome |
-| Giao diện | React + TypeScript + Vite | Baseline đã chốt; build static assets cho Express phục vụ. Hiện chưa có dependency React hay hành vi UI |
+| Giao diện | React + TypeScript + Vite | UI upload trực tiếp ban đầu đã triển khai và được Express phục vụ dưới dạng static assets; reload/resume và complete chưa hoàn tất |
 | Chạy local | Docker Compose trên Docker/WSL2 | Khởi động API, worker, PostgreSQL và storage với cấu hình có thể lặp lại |
 | Quan sát | Log có cấu trúc + request/video/job/attempt ID, thời gian và số đo tài nguyên | Điều tra lỗi và ghi kết quả thực nghiệm trước khi thêm monitoring stack |
 
-Kiểm thử dự kiến dùng Vitest cho logic/integration và Playwright cho các luồng Chrome. Chỉ viết test cho hành vi/race/recovery thực sự cần bảo vệ, không biến tài liệu thành hàng loạt test hình thức.
+Các workspace dùng test runner có sẵn của Node với schema PostgreSQL cô lập và SeaweedFS thật khi cần kiểm chứng tích hợp. Upload ban đầu cũng đã được kiểm tra trên Chrome thật qua DevTools tạm; project chưa cài Playwright. Tập trung bảo vệ hành vi, race và recovery thay vì viết test hình thức cho từng chi tiết tài liệu.
 
 Nguồn về khả năng công cụ: [Express 5](https://expressjs.com/en/5x/api.html), [Zod](https://zod.dev/), [Knex transaction](https://knexjs.org/guide/transactions.html), [Knex migrations](https://knexjs.org/guide/migrations.html), [pg transaction](https://node-postgres.com/features/transactions), [AWS SDK JS v3](https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/javascript_s3_code_examples.html), [Vitest](https://vitest.dev/guide/), [Vite](https://vite.dev/guide/), [Compose](https://docs.docker.com/compose/). Các lý do phù hợp với project là đánh giá thiết kế, không phải số đo hiệu năng.
 

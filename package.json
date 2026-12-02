@@ -12,6 +12,7 @@
     "apps/web",
     "packages/core",
     "packages/db",
+    "packages/storage",
     "tools/storage-spike"
   ],
   "scripts": {

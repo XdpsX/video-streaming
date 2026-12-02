@@ -4,9 +4,18 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
-    "dev": "vite --host 127.0.0.1"
+    "dev": "vite --host 127.0.0.1",
+    "test": "node --import tsx --test test/upload-controller.test.ts"
+  },
+  "dependencies": {
+    "js-sha256": "1.0.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "vite": "8.4.0"
-  }
+  },
+  "imports": {}
 }

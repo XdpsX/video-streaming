@@ -31,9 +31,22 @@ Invoke-RestMethod http://127.0.0.1:3000/health/live
 Invoke-RestMethod http://127.0.0.1:3000/health/ready
 ```
 
-The ignored local `.env` maps PostgreSQL to host port `5433` and SeaweedFS to `8334`, because `5432` was already occupied. Only `.env.example` belongs in source control. Inside Compose, API-to-PostgreSQL traffic still uses `postgres:5432`; SeaweedFS inside Compose still uses `storage:8333`. The mapped ports are configurable in `.env` and remain bound to loopback.
+The ignored local `.env` maps PostgreSQL to host port `5433` and SeaweedFS to `8334`, because `5432` was already occupied. Only `.env.example` belongs in source control. Inside Compose, API-to-PostgreSQL traffic still uses `postgres:5432`; SeaweedFS inside Compose still uses `storage:8333`. The API mounts the existing SeaweedFS data volume read-only at `/storage-data` to measure intake headroom; it does not read or serve media from that mount. The mapped ports are configurable in `.env` and remain bound to loopback.
 
 `live` reports that the API process answers. `ready` runs a bounded PostgreSQL `select 1` and returns HTTP 503 if the database cannot be reached; it does not probe SeaweedFS on each request. The recorded SeaweedFS browser checks are in the [storage experiment](experiments/local-runtime-and-storage.md).
+
+## Initial upload UI
+
+The API container builds the React frontend and serves it at `http://localhost:3000/`. After starting Compose, open that address in Chrome, enter a title, select an MP4 and choose **Start upload**. The browser hashes the file incrementally, then sends multipart bytes directly to SeaweedFS; the API records and verifies part receipts. Keep the page open until it reports that all parts are stored and verified.
+
+For local UI development, start the API/DB/storage first, then run `npm run dev:web` in a second terminal and open `http://127.0.0.1:5173/`. Vite proxies API requests to port 3000; storage CORS already allows the Vite origin. Rebuild the API image after frontend or API source changes before checking the built UI through port 3000:
+
+```powershell
+npm run build
+docker compose --env-file .env up --build -d api
+```
+
+This initial slice does not resume after reload, complete uploads, create processing jobs or play video. Its real-browser evidence and exact limits are recorded in [initial upload evidence](experiments/upload-initial-upload.md). The browser run confirmed three parts for a 34,000,000-byte fixture and at most two concurrent storage PUTs.
 
 ## SeaweedFS browser spike
 

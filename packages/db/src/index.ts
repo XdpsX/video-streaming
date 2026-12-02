@@ -2,6 +2,24 @@ import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import knex, { type Knex } from 'knex';
 
+export {
+  attachStorageUpload,
+  claimUploadInitialization,
+  getDatabaseNow,
+  getUploadSessionRecord,
+  heartbeatUploadSession,
+  listUploadPartReceipts,
+  ownsUploadInitialization,
+  releaseUploadInitialization,
+  renewUploadInitialization,
+  saveUploadPartReceipt,
+  UploadPartConflictError,
+  UploadSessionNotFoundError,
+  UploadSessionUnavailableError,
+  type UploadInitializationClaim,
+  type UploadSessionRecord,
+} from './upload-sessions.js';
+
 export type Database = Knex;
 
 export function createDatabase(connectionString = process.env.DATABASE_URL): Database {
@@ -43,6 +61,21 @@ export interface UploadSessionResult {
   videoId: string;
   sessionId: string;
   replayed: boolean;
+}
+
+export async function findUploadAdmission(
+  database: Database,
+  input: CreateUploadSessionInput,
+): Promise<UploadSessionResult | null> {
+  validateAdmissionInput(input);
+  const expectedFingerprint = fingerprint(input);
+  const existing = await database('idempotency_records').where({ request_key: input.idempotencyKey }).first();
+  if (!existing) return null;
+  if (existing.request_fingerprint.trim() !== expectedFingerprint) {
+    throw new IdempotencyConflictError('The key is already bound to a different request payload.');
+  }
+  if (!existing.video_id || !existing.session_id) return null;
+  return { videoId: existing.video_id, sessionId: existing.session_id, replayed: true };
 }
 
 export class IdempotencyConflictError extends Error {
@@ -124,12 +157,14 @@ export async function createUploadAdmission(
 
     const videoId = randomUUID();
     const sessionId = randomUUID();
-    await transaction('videos').insert({ id: videoId, title: input.title, state: 'UPLOADING' });
+    const sourceKey = `sources/${sessionId}/source`;
+    await transaction('videos').insert({ id: videoId, title: input.title, state: 'UPLOADING', source_key: sourceKey });
     await transaction('upload_sessions').insert({
       id: sessionId,
       video_id: videoId,
       create_request_key: input.idempotencyKey,
       state: 'CREATING',
+      source_key: sourceKey,
       client_filename: input.filename,
       declared_size: input.declaredSize,
       part_size: 16_777_216,

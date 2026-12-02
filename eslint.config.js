@@ -10,7 +10,15 @@ export default tseslint.config(
     languageOptions: {
       parserOptions: {
         projectService: {
-          allowDefaultProject: ['packages/db/test/*.ts'],
+          maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 16,
+          allowDefaultProject: [
+            'apps/api/test/*.ts',
+            'apps/web/test/*.ts',
+            'apps/web/vite.config.ts',
+            'packages/core/test/*.ts',
+            'packages/db/test/*.ts',
+            'packages/storage/test/*.ts',
+          ],
         },
         tsconfigRootDir: import.meta.dirname,
       },

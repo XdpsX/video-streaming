@@ -5,10 +5,13 @@
   "scripts": {
     "build": "tsc -b",
     "dev": "tsx watch src/main.ts",
-    "start": "node dist/main.js"
+    "start": "node dist/main.js",
+    "test": "node --env-file-if-exists=../../.env --import tsx --test test/uploads.test.ts"
   },
   "dependencies": {
+    "@video-streaming/core": "*",
     "@video-streaming/db": "*",
+    "@video-streaming/storage": "*",
     "express": "5.3.0"
   }
 }

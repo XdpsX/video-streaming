@@ -9,8 +9,18 @@ services:
     environment:
       API_PORT: 3000
       DATABASE_URL: postgres://${POSTGRES_USER:-video_streaming}:${POSTGRES_PASSWORD:-local-postgres-change-me}@postgres:5432/${POSTGRES_DB:-video_streaming}
+      S3_INTERNAL_ENDPOINT: http://storage:8333
+      S3_BROWSER_ENDPOINT: ${S3_BROWSER_ENDPOINT:-http://localhost:8334}
+      S3_BUCKET: ${S3_BUCKET:-video-streaming}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-local-dev-access}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-local-dev-secret-change-me}
+      S3_CORS_ORIGINS: ${S3_CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173,http://localhost:3100,http://127.0.0.1:3100}
+      S3_STORAGE_VOLUME_PATH: /storage-data
+      S3_REQUEST_TIMEOUT_MS: ${S3_REQUEST_TIMEOUT_MS:-30000}
     ports:
       - "127.0.0.1:${API_HOST_PORT:-3000}:3000"
+    volumes:
+      - seaweed_data:/storage-data:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -52,7 +62,7 @@ services:
       - -s3
       - -filer
       - -s3.config=/etc/seaweedfs/s3.json
-      - -s3.allowedOrigins=http://localhost:3100,http://127.0.0.1:3100
+      - -s3.allowedOrigins=${S3_CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173,http://localhost:3100,http://127.0.0.1:3100}
     ports:
       - "127.0.0.1:${STORAGE_HOST_PORT:-8334}:8333"
     volumes:

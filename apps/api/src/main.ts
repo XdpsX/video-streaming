@@ -1,30 +1,37 @@
-import express from 'express';
+import { statfs } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createApp } from './app.js';
 import { createDatabase } from '@video-streaming/db';
+import { createStorage } from '@video-streaming/storage';
 
-const app = express();
 const port = Number(process.env.API_PORT ?? 3000);
 const database = createDatabase();
-
-app.get('/health/live', (_request, response) => {
-  response.status(200).json({ status: 'live' });
-});
-
-app.get('/health/ready', async (_request, response) => {
-  try {
-    await database.raw('select 1');
-    response.status(200).json({ status: 'ready', dependencies: { postgres: 'ready' } });
-  } catch {
-    response.status(503).json({ status: 'not_ready', dependencies: { postgres: 'unavailable' } });
-  }
+const storage = createStorage();
+const app = createApp({
+  database,
+  storage,
+  async getStorageAvailableBytes() {
+    const volumePath = process.env.S3_STORAGE_VOLUME_PATH ?? '/storage-data';
+    const stats = await statfs(volumePath);
+    return Number(stats.bavail) * Number(stats.bsize);
+  },
+  webDirectory: process.env.WEB_DIST_DIR
+    ? resolve(process.env.WEB_DIST_DIR)
+    : fileURLToPath(new URL('../../../apps/web/dist', import.meta.url)),
 });
 
 const server = app.listen(port, '0.0.0.0', () => {
   process.stdout.write(`api listening on ${port}\n`);
 });
 
+let shuttingDown = false;
 const shutdown = (): void => {
+  if (shuttingDown) return;
+  shuttingDown = true;
   server.close(() => {
-    void database.destroy().finally(() => process.exit(0));
+    storage.destroy();
+    void database.destroy().finally(() => { process.exitCode = 0; });
   });
 };
 

@@ -36,7 +36,7 @@ The session workflow is maintained in [AGENTS.md](../AGENTS.md#ai-assisted-sdlc-
 | Research | [Upload](03-research/technical-research-upload.md); [jobs](03-research/technical-research-jobs.md); [media](03-research/technical-research-media.md) | [Upload](03-research/technical-research-upload.vi.md); [job](03-research/technical-research-jobs.vi.md); [media](03-research/technical-research-media.vi.md) |
 | Decisions | [ADR log](04-decisions/technical-decisions.md); [technology selection](04-decisions/technology-selection.md) | [Nhật ký ADR](04-decisions/technical-decisions.vi.md); [lựa chọn công nghệ](04-decisions/technology-selection.vi.md) |
 | Execution coordination | [Implementation plan](05-implementation/implementation-plan.md); [current handoff](05-implementation/implementation-handoff.md); [progress](05-implementation/progress.md) | [Kế hoạch](05-implementation/implementation-plan.vi.md) |
-| Running and evidence | [Runbook](05-implementation/runbook.md); [experiment template](05-implementation/experiment-template.md); [local runtime/storage](05-implementation/experiments/local-runtime-and-storage.md); [database admission](05-implementation/experiments/database-admission.md); [database review findings](05-implementation/experiments/database-admission-review.md); [database corrections](05-implementation/experiments/database-admission-corrections.md); [OpenAPI draft](../apps/api/openapi.yaml) | [Runbook](05-implementation/runbook.md) |
+| Running and evidence | [Runbook](05-implementation/runbook.md); [experiment template](05-implementation/experiment-template.md); [local runtime/storage](05-implementation/experiments/local-runtime-and-storage.md); [database admission](05-implementation/experiments/database-admission.md); [database review findings](05-implementation/experiments/database-admission-review.md); [database corrections](05-implementation/experiments/database-admission-corrections.md); [initial upload](05-implementation/experiments/upload-initial-upload.md); [initial upload review](05-implementation/experiments/upload-initial-review.md); [OpenAPI draft](../apps/api/openapi.yaml) | [Runbook](05-implementation/runbook.md) |
 
 ## File inventory and maintenance
 
@@ -46,7 +46,7 @@ The session workflow is maintained in [AGENTS.md](../AGENTS.md#ai-assisted-sdlc-
 | `01-context/requirements-and-constraints{,.vi}.md` | Requirement IDs, acceptance criteria and local constraints | Keep authoritative for scope; preserve IDs and evidence conditions |
 | `02-design/system-design{,.vi}.md` | Roles, boundaries, recovery and implementation/design distinction | Keep paired; update when architecture changes |
 | `02-design/data-and-states{,.vi}.md` | Data model, lifecycle transitions and durable technical defaults | Keep paired; align API, schema and recovery rules |
-| `02-design/api-contract{,.vi}.md` and `apps/api/openapi.yaml` | HTTP semantics plus the detailed, currently partial OpenAPI schema | Keep paired; complete OpenAPI before implementing each route |
+| `02-design/api-contract{,.vi}.md` and `apps/api/openapi.yaml` | HTTP semantics plus detailed schemas for implemented upload routes and later design routes | Keep paired; complete OpenAPI before implementing each remaining route |
 | `02-design/diagrams.md` | Shared Mermaid architecture, flows and ERD | Keep one source; update affected diagrams with design changes |
 | `03-research/technical-research-{upload,jobs,media}{,.vi}.md` | Source analysis, alternatives and experiment questions | Keep useful research; link from ADRs instead of copying detailed rationale |
 | `04-decisions/technical-decisions{,.vi}.md` | ADR history, current decisions, alternatives and trade-offs | Append decisions; retain superseded history with clear status |
@@ -58,8 +58,12 @@ The session workflow is maintained in [AGENTS.md](../AGENTS.md#ai-assisted-sdlc-
 | `05-implementation/experiment-template.md` | Fields for reproducible experiment evidence | Keep reusable template; IDs here are traceability metadata |
 | `05-implementation/experiments/local-runtime-and-storage.md` | Recorded scaffold and browser storage checks, including limits | Preserve as evidence; not a general plan |
 | `05-implementation/experiments/database-admission.md` | Initial real-PostgreSQL run and three tests | Preserve as historical evidence, not current acceptance |
-| `05-implementation/experiments/database-admission-review.md` and `database-admission-corrections.md` | Original reproduced failures and regression evidence for their corrections | Keep both; independent review of the fixes is pending |
+| `05-implementation/experiments/database-admission-review.md` and `database-admission-corrections.md` | Original reproduced failures and regression evidence for their corrections | Keep both; correction evidence includes independent review |
+| `05-implementation/experiments/upload-initial-upload.md` | Real PostgreSQL, SeaweedFS and Chrome evidence for the initial upload slice | Keep as evidence; resume/completion/recovery are not covered |
+| `05-implementation/experiments/upload-initial-review.md` | Reproduced findings and regression evidence for initial upload retry and ownership fixes | Preserve findings and verification limits until review confirmation |
 
 ## Current implementation status
 
-Local environment and SeaweedFS browser checks are accepted for the tested configuration; see the runbook and experiment record. The PostgreSQL claim and rollback corrections pass the isolated regression suite and await independent review. Upload routes, worker processing and React UI are not implemented. See [progress](05-implementation/progress.md) for the next gate.
+Current temporary execution detail: [upload and resume plan](05-implementation/upload-implementation-plan.md) / [Vietnamese](05-implementation/upload-implementation-plan.vi.md). The first implementation assignment covers tasks 1–3 only; subsequent resume/completion work requires its own review gates. This plan may be retired after useful knowledge is retained in design, code, runbook and experiment evidence.
+
+Local environment and SeaweedFS browser checks are accepted for the tested configuration. Initial upload review findings have regression fixes and await review confirmation; resume, completion, upload recovery, worker processing and playback are not implemented. See [progress](05-implementation/progress.md), [initial upload evidence](05-implementation/experiments/upload-initial-upload.md) and [review evidence](05-implementation/experiments/upload-initial-review.md).

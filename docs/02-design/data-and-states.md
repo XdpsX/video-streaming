@@ -1,6 +1,6 @@
 # Data and State Design
 
-**Status:** A PostgreSQL/Knex physical schema and admission/claim services exist in `packages/db/`. Claim and migration-rollback fixes pass isolated PostgreSQL regression tests and await independent review. See the [initial run](../05-implementation/experiments/database-admission.md), [original findings](../05-implementation/experiments/database-admission-review.md) and [correction evidence](../05-implementation/experiments/database-admission-corrections.md). HTTP routes and later lifecycle transitions remain unimplemented.
+**Status:** PostgreSQL/Knex admission, session initialization ownership, storage-verified part receipts, and the initial Express upload routes exist. The database corrections passed independent review. Multipart completion, job creation and later lifecycle transitions remain unimplemented. See [database correction evidence](../05-implementation/experiments/database-admission-corrections.md) and [initial upload evidence](../05-implementation/experiments/upload-initial-upload.md).
 
 [System design](system-design.md) · [Decision log](../04-decisions/technical-decisions.md) · [Vietnamese version](data-and-states.vi.md).
 
@@ -23,7 +23,7 @@ This motivates separate video/session/job/attempt records. Logical groups below 
 | Processing attempt | `attempt_id`, `job_id`, `attempt_number`, `state`, `output_prefix`, `temp_location`, `started_at`, `finished_at`, `encoder_settings`, `validation_result`, `error` | Isolated execution output, experiment settings/results |
 | Capacity | Five waiting tokens with `holder_type`, `holder_id`; one execution slot with `job_id` and coordination data | Concurrent admission/execution limits, not unlocked state counts |
 
-`revision` detects stale-record updates; ownership tokens identify current authorized operations. PostgreSQL/Knex stores these fields. Claims now require exactly one waiting reservation in the same transaction; isolated regression evidence is available, pending independent review.
+`revision` detects stale-record updates; ownership tokens identify current authorized operations. New session source keys are deterministic from the session UUID and are committed before storage initialization. PostgreSQL/Knex admission records one capacity token in the same transaction; job claims transfer that reservation atomically. Regression and review evidence is linked above.
 
 Client metadata is declared, not verified media information. Record actual size/duration/codecs/dimensions after inspection. Filename/size/modified-time alone do not prove identical content; do not assume ETags are content checksums.
 
@@ -38,6 +38,7 @@ These are implementation defaults, not benchmark results. Keep them aligned with
 | File identity | Use full-file SHA-256. Browser hashing is incremental and off the UI thread with bounded memory; persist algorithm/digest, compare again after reselection, and stream a server-side digest after assembly before media processing. A mismatch is terminal. |
 | Upload activity | Heartbeat about every 30 seconds during active upload; confirmed receipts may refresh activity, reads do not. Expire after 24 hours inactive and do not revive an expired session. |
 | Part URLs | Start with a 5-minute lifetime and never outlive the session's remaining upload rights. Reconcile in-flight requests and actual storage state around completion/expiry. |
+| Initial receipt handling | Accept a receipt only when SeaweedFS `ListParts` returns the same ETag and server-derived byte size. A receipt replay with identical values is idempotent; a conflict requires storage reconciliation. |
 | Completion ownership | Persist CREATING/COMPLETING intent before storage side effects. Acquire conditional completion ownership before authoritative final part verification. Initial operation lease: 120 seconds, renew about every 20 seconds with bounded storage timeouts. Reconcile before repeating an ambiguous complete/abort. |
 | Admission | Five durable waiting reservations include active uploads and queued jobs. Transfer session → job → one execution slot transactionally; never use an unlocked count-then-insert check. Begin intake only with at least 10 GiB free disk headroom and bounded output settings; record actual disk behavior. |
 
@@ -133,4 +134,4 @@ Cleanup needs progress records/fields and conditional ownership; file deletion c
 - RETRY_WAIT retains its slot; restart/failure/expiration leak no reservations.
 - READY never points to missing media, deleted attempts or stale output.
 
-HTTP routes and later lifecycle transitions remain unimplemented. The timing and processing values above are initial defaults pending their real integration and media evidence.
+Resume/completion routes and later lifecycle transitions remain unimplemented. The timing and processing values above are initial defaults pending their real integration and media evidence.
