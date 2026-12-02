@@ -113,21 +113,21 @@ See the [Technical Decision Log](../04-decisions/technical-decisions.md) for alt
 | D-03 | Technology-agnostic selection; no Java-only constraint | Agreed |
 | D-04 | Local-first, zero cloud cost; explore AWS emulation | Agreed goal; feasibility to verify |
 | D-05 | Asynchronous video processing | Agreed |
-| D-06 | Transcoding, two quality levels and ABR | Agreed MVP scope; protocol and encoding settings open |
-| D-07 | Direct upload with S3-style multipart, retry and resume after reload | Agreed direction; local storage implementation pending verification |
-| D-08 | Recovery, idempotency, readiness and cleanup | Agreed MVP behavior; event delivery and reconciliation mechanisms open |
+| D-06 | Transcoding, two quality levels and ABR | Agreed MVP scope; initial H.264/AAC + HLS VOD design, exact encoder settings await media fixtures/measurements |
+| D-07 | Direct upload with S3-style multipart, retry and resume after reload | Agreed direction; SeaweedFS local compatibility checks passed, browser resume and resource behavior remain unverified |
+| D-08 | Recovery, idempotency, readiness and cleanup | Agreed MVP behavior; polling and database-backed ownership/reconciliation are the current design, implementation pending |
 | D-09 | CDN or local caching simulation | Local cache is an optional extension; global distribution is a design exercise |
-| D-10 | SeaweedFS single-node local storage evaluation | Agreed evaluation candidate; primary-storage adoption requires compatibility checks |
+| D-10 | SeaweedFS single-node local storage | Accepted for the tested local configuration; see [storage evidence](../05-implementation/experiments/local-runtime-and-storage.md) |
 
-The [current technology baseline](../04-decisions/technology-selection.md) is updated in ADR-013 to user-selected Node.js + TypeScript + Express; ADR-012 preserves the superseded Python history. The original register retains discussion context. SeaweedFS/integrations still require verification; no implementation/passing tests or real AWS S3/SQS deployment is claimed.
+The [current technology baseline](../04-decisions/technology-selection.md) records Node.js + TypeScript + Express and React + TypeScript + Vite; ADR-012 preserves superseded Python history. The original register retains discussion context. Storage checks passed for the tested SeaweedFS configuration. PostgreSQL schema/admission code exists but needs fixes from the [independent review](../05-implementation/experiments/database-admission-review.md). No real AWS S3/SQS deployment or media-processing evidence is claimed.
 
 ## 6. Problem statement
 
 Build a VOD system that supports reliable video upload and playback across varying file sizes, network conditions and device capabilities, while addressing processing resource constraints, failure recovery, distributed state consistency and scalable content distribution.
 
-## 7. Next step — Requirements & Constraints
+## 7. Scope questions to revisit
 
-The initial MVP requirements are now recorded in [requirements-and-constraints.md](requirements-and-constraints.md). The following checklist remains the basis for resolving open details before implementation.
+The MVP requirements are recorded in [requirements-and-constraints.md](requirements-and-constraints.md). This checklist preserves context to revisit if scope changes; it is not a prerequisite to continuing implementation.
 
 Define functional and non-functional requirements before choosing architecture:
 
@@ -142,7 +142,7 @@ Define functional and non-functional requirements before choosing architecture:
 - Local hardware capacity, zero-cloud-cost constraint and emulator limitations.
 - Explicit MVP boundaries and measurable acceptance criteria.
 
-The numerical examples above are learning scenarios, not approved capacity requirements. The next phase should establish realistic local experiment targets separately from hypothetical production-scale design targets.
+The numerical examples above are learning scenarios, not approved capacity requirements. Keep local experiment targets separate from hypothetical production-scale design targets.
 
 ## 8. Proposed engineering workflow
 

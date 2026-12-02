@@ -1,4 +1,4 @@
-# M0 Local Runbook
+# Local Development Runbook
 
 ## Requirements
 
@@ -22,7 +22,7 @@ docker compose --env-file .env up --build -d
 docker compose ps
 ```
 
-M0 checks passed on 2026-12-02: services started, PostgreSQL `18.6` became healthy, API readiness returned `ready`, and the recorded Chrome multipart/integrity/signature/expiry/restart checks passed. See the experiment record for evidence and the distinction between the original browser run and later reviewer checks.
+Local environment checks passed on 2026-12-02: services started, PostgreSQL `18.6` became healthy, API readiness returned `ready`, and the recorded Chrome multipart/integrity/signature/expiry/restart checks passed. See the experiment record for evidence and the distinction between the original browser run and later reviewer checks.
 
 Check API liveness and readiness:
 
@@ -33,7 +33,7 @@ Invoke-RestMethod http://127.0.0.1:3000/health/ready
 
 The ignored local `.env` maps PostgreSQL to host port `5433` and SeaweedFS to `8334`, because `5432` was already occupied. Only `.env.example` belongs in source control. Inside Compose, API-to-PostgreSQL traffic still uses `postgres:5432`; SeaweedFS inside Compose still uses `storage:8333`. The mapped ports are configurable in `.env` and remain bound to loopback.
 
-`live` reports that the API process answers. `ready` runs a bounded PostgreSQL `select 1` and returns HTTP 503 if the database cannot be reached. It does not claim that SeaweedFS has passed the spike.
+`live` reports that the API process answers. `ready` runs a bounded PostgreSQL `select 1` and returns HTTP 503 if the database cannot be reached; it does not probe SeaweedFS on each request. The recorded SeaweedFS browser checks are in the [storage experiment](experiments/local-runtime-and-storage.md).
 
 ## SeaweedFS browser spike
 
@@ -61,11 +61,11 @@ docker compose --env-file .env stop
 
 This stops services and keeps the named PostgreSQL and SeaweedFS volumes. Do not use volume deletion as routine cleanup.
 
-## M0 verified
+## Verified local environment and storage behavior
 
 - PostgreSQL is healthy and API readiness returns `ready`.
 - Chrome completed 3-part multipart upload with exposed ETags and byte/SHA-256 verification.
 - Tampered and expired URLs returned the expected signature/expiry errors.
 - The uploaded object survived a SeaweedFS restart and was then removed by its scoped spike cleanup.
 
-See [the M0 experiment record](experiments/m0-environment.md) for the exact outputs. Measure resource use against the 16 GB target during later capacity work.
+See [the storage experiment record](experiments/local-runtime-and-storage.md) for the exact outputs. Measure resource use against the 16 GB target during later capacity work.

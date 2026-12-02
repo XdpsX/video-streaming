@@ -1,6 +1,6 @@
 # Video Streaming — Requirements & Constraints
 
-**Status:** MVP scope and operating policies agreed. An [initial implementation stack](../04-decisions/technology-selection.md) is selected, not integration-validated. Performance thresholds require local measurements.
+**Status:** MVP scope and operating policies agreed. The current stack is recorded in [technology selection](../04-decisions/technology-selection.md). Local environment and storage checks passed for the tested configuration. PostgreSQL admission still needs corrections, and later integrations remain incomplete. Performance thresholds require local measurements.
 
 Context: [Problem Definition](problem-definition.md). Vietnamese version: [requirements-and-constraints.vi.md](requirements-and-constraints.vi.md).
 
@@ -16,16 +16,16 @@ Context: [Problem Definition](problem-definition.md). Vietnamese version: [requi
 | Runtime | Docker/WSL2 available |
 | Disk budget | Approximately 100 GB available for the project |
 | Cloud | Local-first, zero cloud cost; emulation only where useful and feasible |
-| UI | Minimal upload, status and playback interface |
+| UI | Minimal React + TypeScript interface for upload, status and playback |
 
 The disk budget includes source files, generated media, temporary files, application data and development infrastructure. It is a resource budget, not a target to fill. This does not authorize deletion of unrelated local data.
 
 ## 2. Input and local experiment limits
 
-- Maximum file size: 500 MB.
-- Maximum duration: 5 minutes.
-- Maximum input resolution: 1080p; exact dimension validation remains open.
-- Initial supported input: MP4 container with H.264 video, either silent or with one AAC audio track. Other audio inputs are rejected with a clear reason; detailed media validation remains open.
+- Maximum file size: 500,000,000 bytes (decimal 500 MB).
+- Maximum duration: 300 seconds.
+- After normalizing rotation, the displayed video must have a long edge no greater than 1920 pixels and a short edge no greater than 1080 pixels, for both landscape and portrait sources (including 1080×1920). Preserve aspect ratio and do not upscale.
+- Initial supported input: MP4 container with H.264 video, either silent or with one AAC audio track. Reject unsupported HDR/high-bit-depth or unexpected tracks clearly; exact probe predicates are frozen against fixtures before worker implementation.
 - Normal development fixtures: 30–60 second clips; use longer or larger fixtures to validate limits and recovery.
 - Local viewing target: 1–3 simultaneous viewers. Several uploads should be exercised; an exact upload concurrency target remains open.
 - Start with one active transcoding job at a time; additional accepted jobs wait.
@@ -47,7 +47,7 @@ These are local implementation targets. Large-scale scenarios in the problem def
 | FR-09 | Provide cleanup for abandoned uploads and failed-attempt output | Create incomplete uploads and failed processing artifacts; run cleanup and verify removal without damaging active or ready data |
 | FR-10 | Expose basic upload, processing and playback status in a minimal UI | A user can upload, see progress/state or failure, and open a ready video |
 
-The agreed upload direction is direct upload with S3-style multipart; verify SeaweedFS before primary adoption. [Upload](../03-research/technical-research-upload.md), [job](../03-research/technical-research-jobs.md) and [media](../03-research/technical-research-media.md) research are consolidated in current ADR-013: Node.js/TypeScript/Express, PostgreSQL jobs and HLS/hls.js, without runtime evidence yet.
+The agreed upload direction is direct upload with S3-style multipart. SeaweedFS passed the recorded local compatibility checks; resume-after-reload and resource limits still require evidence. PostgreSQL metadata/jobs are the selected design, but the current admission implementation has unresolved review findings. See the [upload](../03-research/technical-research-upload.md), [job](../03-research/technical-research-jobs.md) and [media](../03-research/technical-research-media.md) research, [decision log](../04-decisions/technical-decisions.md) and [current progress](../05-implementation/progress.md).
 
 ### 3.1 Agreed operating policies
 
@@ -97,4 +97,4 @@ Optional after the required flow works: local cache hit/miss and origin offloadi
 
 Design discussion only: global CDN distribution and production-scale viewer counts. Production readiness is not a completion criterion. The existing exclusions for livestreaming and other YouTube business features still apply.
 
-Next: research candidate approaches for resumable upload, durable jobs and ABR, resolve the remaining technical details, then choose an architecture and stack that fit the two-week limit. Any scope reduction must be made explicit rather than treating an unverified requirement as complete.
+Next: resolve the PostgreSQL admission review findings before implementing upload routes. Then verify the upload/resume, worker and ABR behavior against the acceptance criteria. Any scope reduction must be made explicit rather than treating an unverified requirement as complete.

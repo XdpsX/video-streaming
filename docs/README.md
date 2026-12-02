@@ -1,41 +1,65 @@
 # Documentation map / Chỉ mục tài liệu
 
-Tài liệu đã được chuyển từ root vào các nhóm dưới đây; các liên kết nội bộ đã được cập nhật. `.vi.md` là bản tiếng Việt để học/review, `.md` là bản tiếng Anh cho triển khai. Diagram dùng chung một bản Mermaid để tránh hai hình diễn tả hai thiết kế khác nhau.
+This index identifies the current design, operating instructions and evidence. English files are the implementation reference; `.vi.md` files explain the same decisions for Vietnamese learners. Mermaid diagrams have one shared source.
 
-## Đọc nhanh cho chủ dự án
+## Start here
 
-1. [Yêu cầu](01-context/requirements-and-constraints.vi.md): làm gì, giới hạn nào.
-2. [Kiến trúc](02-design/system-design.vi.md) và [diagram](02-design/diagrams.md): các phần kết nối ra sao.
-3. [Kế hoạch](05-implementation/implementation-plan.vi.md): làm từng mốc và học gì.
-4. [Tiến độ](05-implementation/progress.md): thật sự đã chạy được gì.
-5. [Nhật ký quyết định](04-decisions/technical-decisions.vi.md): phương án cũ, vì sao chọn/đổi, đánh đổi.
+1. [Requirements](01-context/requirements-and-constraints.md): scope, acceptance requirements and machine limits.
+2. [System design](02-design/system-design.md), [data and states](02-design/data-and-states.md), [API contract](02-design/api-contract.md) and [diagrams](02-design/diagrams.md): intended behavior and architecture.
+3. [Technology decisions](04-decisions/technical-decisions.md) and [technology selection](04-decisions/technology-selection.md): current choices, alternatives and trade-offs.
+4. [Local runbook](05-implementation/runbook.md): how to start the current environment.
+5. [Implementation plan](05-implementation/implementation-plan.md) and [progress](05-implementation/progress.md): current execution order and evidence-backed status.
 
-## Danh mục
+Vietnamese entry points: [yêu cầu](01-context/requirements-and-constraints.vi.md), [thiết kế](02-design/system-design.vi.md), [kế hoạch](05-implementation/implementation-plan.vi.md) and [quyết định](04-decisions/technical-decisions.vi.md).
 
-| Nhóm | Tiếng Việt | English / shared |
+## Source of truth and document lifecycle
+
+| Document type | Source of truth | Lifecycle and contents |
 |---|---|---|
-| Bài toán | [Problem definition](01-context/problem-definition.vi.md) | [Problem definition](01-context/problem-definition.md) |
-| Yêu cầu | [Requirements](01-context/requirements-and-constraints.vi.md) | [Requirements](01-context/requirements-and-constraints.md) |
-| Kiến trúc | [System design](02-design/system-design.vi.md) | [System design](02-design/system-design.md) |
-| Dữ liệu/trạng thái | [Data and states](02-design/data-and-states.vi.md) | [Data and states](02-design/data-and-states.md) |
-| API | [API contract](02-design/api-contract.vi.md) | [API contract](02-design/api-contract.md) |
-| Diagram | [Giải thích và Mermaid dùng chung](02-design/diagrams.md) | Same source |
-| Nghiên cứu upload | [Upload](03-research/technical-research-upload.vi.md) | [Upload](03-research/technical-research-upload.md) |
-| Nghiên cứu job | [Jobs](03-research/technical-research-jobs.vi.md) | [Jobs](03-research/technical-research-jobs.md) |
-| Nghiên cứu media | [Media](03-research/technical-research-media.vi.md) | [Media](03-research/technical-research-media.md) |
-| Quyết định | [ADR log](04-decisions/technical-decisions.vi.md) | [ADR log](04-decisions/technical-decisions.md) |
-| Công nghệ | [Technology selection](04-decisions/technology-selection.vi.md) | [Technology selection](04-decisions/technology-selection.md) |
-| Kế hoạch | [Implementation plan](05-implementation/implementation-plan.vi.md) | [Implementation plan](05-implementation/implementation-plan.md) |
-| Bàn giao Luna | [Handoff tiếng Anh và mặc định triển khai](05-implementation/luna-handoff.md) | Same source |
-| Bằng chứng | [Progress](05-implementation/progress.md) | [Experiment template](05-implementation/experiment-template.md) |
-| Chạy local M0 | [Runbook](05-implementation/runbook.md) | [M0 experiment](05-implementation/experiments/m0-environment.md) |
-| Database M1 | [M1 evidence](05-implementation/experiments/m1-database.md) | [OpenAPI draft](../apps/api/openapi.yaml) |
+| Project context | `01-context/` | Requirements, constraints and unresolved product needs live with the project. Keep requirement IDs and acceptance conditions. |
+| Design and API | `02-design/` and `apps/api/openapi.yaml` | Intended architecture, state semantics, recovery behavior and HTTP schema. OpenAPI is the detailed HTTP schema; Markdown explains behavior and recovery. Label unimplemented behavior as intended. |
+| Decisions | `04-decisions/` | ADRs preserve alternatives, rationale, trade-offs and superseded history. Current choices are marked separately from historical proposals. |
+| Research | `03-research/` | Keep source analysis and measurements that remain useful. ADRs summarize the choice and link here instead of copying the full research rationale. |
+| Run instructions | `05-implementation/runbook.md` | Commands that work for the current local setup and their demonstrated limits. |
+| Plans and handoffs | `05-implementation/implementation-plan*.md` | Temporary coordination: order, scope, dependencies and acceptance gates. They point to durable design rather than owning technical defaults. Retire or shorten them when the work ends. |
+| Progress | `05-implementation/progress.md` | Compact status and links only. Do not duplicate test output. |
+| Experiments | `05-implementation/experiments/` | Preserve reproducible commands, actual outputs, failures, environment and limits that inform later decisions. Findings remain until corrected by new evidence. |
 
-## Nguồn sự thật và cập nhật
+The session workflow is maintained in [AGENTS.md](../AGENTS.md#ai-assisted-sdlc-durable-workflow-for-every-session). It applies to every task; this index and the plan link to it instead of maintaining another checklist.
 
-- Yêu cầu đã thống nhất ở `01-context` quyết định phạm vi. Lựa chọn Node.js/TypeScript/Express của người dùng có ưu tiên cao hơn baseline cũ.
-- `04-decisions/technical-decisions*` giữ lịch sử; ADR-013 thay baseline Python. Không đọc một ADR cũ rồi coi là lựa chọn hiện tại.
-- `02-design` mô tả thiết kế dự kiến. Handoff ghi các mặc định triển khai tạm thời, phải cập nhật lại spec khi thực hiện để tránh mâu thuẫn.
-- `05-implementation/progress.md` và báo cáo thực nghiệm ghi trạng thái/bằng chứng thực tế. Chỉ đánh dấu đạt nếu lệnh/test thực sự chạy được; phần bị chặn ghi rõ lý do.
-- Thay đổi thiết kế cần cập nhật cặp EN/VI, diagram liên quan, ADR và test phù hợp trong cùng mốc. Không tạo thêm tài liệu trùng chỉ để kể lại hội thoại.
-- Khi có code, duy trì `docs/05-implementation/runbook.md` với lệnh chạy và `docs/05-implementation/experiments/` với bằng chứng thực nghiệm. Ghi rõ lệnh chỉ được xác nhận cú pháp hay đã chạy thành công trên runtime thật.
+## Catalog
+
+| Area | English / shared | Tiếng Việt |
+|---|---|---|
+| Problem and requirements | [Problem definition](01-context/problem-definition.md); [requirements](01-context/requirements-and-constraints.md) | [Bài toán](01-context/problem-definition.vi.md); [yêu cầu](01-context/requirements-and-constraints.vi.md) |
+| Architecture and behavior | [System design](02-design/system-design.md); [data and states](02-design/data-and-states.md); [API contract](02-design/api-contract.md); [shared Mermaid diagrams](02-design/diagrams.md) | [Thiết kế hệ thống](02-design/system-design.vi.md); [dữ liệu và trạng thái](02-design/data-and-states.vi.md); [hợp đồng API](02-design/api-contract.vi.md) |
+| Research | [Upload](03-research/technical-research-upload.md); [jobs](03-research/technical-research-jobs.md); [media](03-research/technical-research-media.md) | [Upload](03-research/technical-research-upload.vi.md); [job](03-research/technical-research-jobs.vi.md); [media](03-research/technical-research-media.vi.md) |
+| Decisions | [ADR log](04-decisions/technical-decisions.md); [technology selection](04-decisions/technology-selection.md) | [Nhật ký ADR](04-decisions/technical-decisions.vi.md); [lựa chọn công nghệ](04-decisions/technology-selection.vi.md) |
+| Execution coordination | [Implementation plan](05-implementation/implementation-plan.md); [current handoff](05-implementation/implementation-handoff.md); [progress](05-implementation/progress.md) | [Kế hoạch](05-implementation/implementation-plan.vi.md) |
+| Running and evidence | [Runbook](05-implementation/runbook.md); [experiment template](05-implementation/experiment-template.md); [local runtime/storage](05-implementation/experiments/local-runtime-and-storage.md); [database admission](05-implementation/experiments/database-admission.md); [database review findings](05-implementation/experiments/database-admission-review.md); [OpenAPI draft](../apps/api/openapi.yaml) | [Runbook](05-implementation/runbook.md) |
+
+## File inventory and maintenance
+
+| Files | Purpose and lifecycle | Action |
+|---|---|---|
+| `01-context/problem-definition{,.vi}.md` | Problem history, discussion register and scope questions | Keep context; update when requirements or assumptions change |
+| `01-context/requirements-and-constraints{,.vi}.md` | Requirement IDs, acceptance criteria and local constraints | Keep authoritative for scope; preserve IDs and evidence conditions |
+| `02-design/system-design{,.vi}.md` | Roles, boundaries, recovery and implementation/design distinction | Keep paired; update when architecture changes |
+| `02-design/data-and-states{,.vi}.md` | Data model, lifecycle transitions and durable technical defaults | Keep paired; align API, schema and recovery rules |
+| `02-design/api-contract{,.vi}.md` and `apps/api/openapi.yaml` | HTTP semantics plus the detailed, currently partial OpenAPI schema | Keep paired; complete OpenAPI before implementing each route |
+| `02-design/diagrams.md` | Shared Mermaid architecture, flows and ERD | Keep one source; update affected diagrams with design changes |
+| `03-research/technical-research-{upload,jobs,media}{,.vi}.md` | Source analysis, alternatives and experiment questions | Keep useful research; link from ADRs instead of copying detailed rationale |
+| `04-decisions/technical-decisions{,.vi}.md` | ADR history, current decisions, alternatives and trade-offs | Append decisions; retain superseded history with clear status |
+| `04-decisions/technology-selection{,.vi}.md` | Current stack, exact pins and role-fit rationale | Keep paired; update versions with supporting evidence and lockfile |
+| `05-implementation/implementation-plan{,.vi}.md` | Temporary milestone order, dependencies and acceptance gates | Coordinate work; trim/retire when done without moving design ownership here |
+| `05-implementation/implementation-handoff.md` | Temporary current assignment and entry conditions | Update per bounded task; retire when no longer needed |
+| `05-implementation/progress.md` | Compact status and evidence links | Keep status/link only; experiment reports own details |
+| `05-implementation/runbook.md` | Commands and current local runtime behavior | Keep runnable instructions and limits current |
+| `05-implementation/experiment-template.md` | Fields for reproducible experiment evidence | Keep reusable template; IDs here are traceability metadata |
+| `05-implementation/experiments/local-runtime-and-storage.md` | Recorded scaffold and browser storage checks, including limits | Preserve as evidence; not a general plan |
+| `05-implementation/experiments/database-admission.md` | Initial real-PostgreSQL run and three tests | Preserve as historical evidence, not current acceptance |
+| `05-implementation/experiments/database-admission-review.md` | Reproduced missing-reservation claim and rollback errors | Preserve until corrected by regression evidence |
+
+## Current implementation status
+
+Local environment and SeaweedFS browser checks are accepted for the tested configuration; see the runbook and experiment record. The PostgreSQL schema and admission/claim services exist, but independent review reproduced two defects: a job can be claimed without a reservation, and a failed migration rollback leaves database state behind. Fix both and verify regressions before implementing upload. Upload routes, worker processing and React UI are not implemented. See [progress](05-implementation/progress.md) for the next gate.

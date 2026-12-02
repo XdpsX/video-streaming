@@ -1,29 +1,29 @@
-# Implementation plan for Luna
+# Implementation plan
 
-**Status:** M0 and M1 accepted on 2026-12-02. M0 passed PostgreSQL/API readiness and Chrome SeaweedFS multipart, integrity, signature/expiry, and restart-persistence gates. M1 passed fresh PostgreSQL migration, replay/conflict, five-token concurrency and singleton-slot checks. M2 is ready to proceed. Luna's read-only design audit findings remain incorporated below.
+**Status:** M0 accepted. Independent review on 2026-12-02 reproduced a job claim without a waiting reservation and a broken migration rollback despite all three existing tests passing. Database admission needs corrections and regression checks before upload work proceeds. See [review evidence](experiments/database-admission-review.md). Earlier design-review findings about admission, identity, completion recovery, publication and process supervision are reflected in the current design docs.
 
-[Vietnamese plan](implementation-plan.vi.md) · [Execution brief and initial defaults](luna-handoff.md) · [Progress/evidence](progress.md) · [Diagrams](../02-design/diagrams.md).
+[Vietnamese plan](implementation-plan.vi.md) · [Current execution handoff](implementation-handoff.md) · [Progress/evidence](progress.md) · [Diagrams](../02-design/diagrams.md).
 
 ## 1. Objective and approach
 
 Deliver the agreed local upload → durable processing → ABR playback flow within a maximum two-week project window. Daily hours are unknown; days below are an allocation target, not a completion guarantee or measured estimate. Day 1 means first implementation day, not a fixed calendar date.
 
-Use Node.js/TypeScript/Express API, separate TypeScript worker, PostgreSQL jobs, verified SeaweedFS object storage, FFmpeg/ffprobe, HLS/hls.js and minimal TypeScript UI. Work sequentially through milestone gates. Parent/reviewer checks correctness and evidence; Luna implements one bounded milestone at a time. Do not run multiple agents editing shared code without assigning ownership.
+Use a Node.js/TypeScript/Express API and a separate TypeScript worker process in one repository, PostgreSQL jobs, SeaweedFS, FFmpeg/ffprobe, HLS/hls.js and a React + TypeScript + Vite frontend. The API coordinates HTTP operations; the worker reads durable jobs, controls media processes and recovers work. Both processes share the same machine resources and may share modules and a container image. Build the frontend as static assets served by Express; use Vite's dev server only during development. Keep implementation sequential, bounded and evidence-led. See [system design](../02-design/system-design.md), [technology selection](../04-decisions/technology-selection.md) and [project workflow](../../AGENTS.md#ai-assisted-sdlc-durable-workflow-for-every-session).
 
 ## 2. Milestones
 
 | ID / budget | Deliverables | Gate / acceptance | Dependencies |
 |---|---|---|---|
 | M0 / day 1 | Root npm workspace, strict TS, `apps/api`, `apps/worker`, `apps/web`, small shared modules; Express health endpoint; 4-service Compose; environment example; pinned compatible versions and lockfile | Typecheck/build pass; API health and DB connection verified; document Docker access, actual versions and startup. Storage spike proves signed multipart with at least 3 parts, ETag/CORS in Chrome, expiration/tamper rejection and restart persistence | None |
-| M1 / day 2 | Migrations for video/session/part/job/attempt/capacity/idempotency; repository/transaction boundaries; idempotent session-creation/admission service tested directly; one global execution-slot claim service; OpenAPI draft | Fresh migration works; service-level replay/conflicting-key tests; concurrent service calls cannot claim >5 waiting tokens or >1 execution slot; transactions use one connection. HTTP routes arrive in M2 | M0 DB usable; storage-independent work can proceed if storage spike is blocked |
-| M2 / days 3–4 | Upload API and small browser uploader, request-key persistence, part receipts, incremental file identity, heartbeat, durable completion/reconciliation | 3+ part upload byte-identical to source; interrupt/reload/reselect same file resumes without confirmed-part retransmission; wrong file rejected; lost complete response/restart yields one video/job; no premature content-valid claim | M0 storage passes, M1 |
+| M1 / day 2 | Correct and verify PostgreSQL migrations, session admission, reservation ownership and execution-slot claim | Migration up/rollback/up succeeds in an isolated schema; unreserved jobs are rejected atomically; valid competing admissions/claims stay within five waiting tokens and one execution slot. Existing review findings are resolved with regression evidence before proceeding | M0 accepted |
+| M2 / days 3–4 | Upload API and a minimal React + TypeScript browser uploader, request-key persistence, part receipts, incremental file identity, heartbeat, durable completion/reconciliation | 3+ part upload byte-identical to source; interrupt/reload/reselect same file resumes without confirmed-part retransmission; wrong file rejected; lost complete response/restart yields one video/job; no premature content-valid claim | M0 storage passes, M1 |
 | M3 / day 5 | Job runner, atomic claim/attempt, heartbeat/fencing/retry schedule; input probe/validator; process supervision; terminal errors | Valid input accepted; invalid/oversized/overlong input fails before transcoding, no invalid-input retry; job survives restart; counters increment atomically and cap at 3; placeholder work never marked production READY | M1, M2 job creation |
 | M4 / days 6–7 | FFmpeg processing, attempt prefixes, complete-output validation, publication-checked streaming route and one-playable-output vertical slice; then two levels | Short clip plays/seeks via API route; private staging/source cannot be read; READY/job/publication commit atomically; add two valid levels for 1080p and lower-resolution no-upscale behavior before completing milestone | M3, M0 media tool availability |
-| M5 / day 8 | hls.js UI, video list/status/failure, silent/AAC fixtures, observable playback stats | Real Chrome network fast → slow → fast changes actual played/fetched quality; distinguish prebuffer/cache; seeking works; record startup/buffering, not just quality buttons | M4 |
+| M5 / day 8 | React status/player UI using hls.js, video list/status/failure, silent/AAC fixtures, observable playback stats | Real Chrome network fast → slow → fast changes actual played/fetched quality; distinguish prebuffer/cache; seeking works; record startup/buffering, not just quality buttons | M4 |
 | M6 / days 9–11 | Failure injection/recovery, expired uploads, manual cleanup, admission/disk checks | SIGTERM/SIGKILL worker and stale-owner tests; no overlapping old/new FFmpeg; duplicate completion, complete-vs-expire and cleanup-vs-publish races; attempt cap and capacity reclaim; cleanup preserves active/READY data | M2–M5 |
 | M7 / days 12–14 | Clean-start acceptance, resource/1–3 viewer measurements, runbook, learner walkthrough and experiment reports | Every required FR has linked passing evidence or remains explicitly incomplete; startup instructions reproduced; update designs/ADRs/diagrams with actual implementation and limitations | M6 |
 
-M0 combines scaffold and feasibility work, not a requirement to build all four services' business behavior on day 1. Do not implement the whole app to discover the storage/browser baseline cannot work.
+M0 combined scaffold and feasibility work, not a requirement to build all four services' business behavior on day 1. It is accepted; its browser evidence is linked from [progress](progress.md). Do not implement the whole app to discover the storage/browser baseline cannot work.
 
 ## 3. Feasibility and time controls
 
@@ -39,7 +39,7 @@ M0 combines scaffold and feasibility work, not a requirement to build all four s
 ```text
 apps/api/src/              Express routes, middleware, static UI and media read route
 apps/worker/src/           Runner, reconciliation loop, heartbeat and CLI cleanup entrypoint
-apps/web/src/              Upload session state, browser storage, hashing, status, player
+apps/web/src/              React views, upload session state, hashing, status and player lifecycle
 packages/core/src/         Domain/state rules and coordination services
 packages/db/               Knex configuration, repositories and migrations
 packages/storage/src/      S3 adapter and endpoint/signing configuration
@@ -58,3 +58,7 @@ For each milestone: record changed files, exact commands, environment/version pi
 Reviewer priorities: transaction boundaries, repeatable create/complete, owner fencing, no source/staging exposure, bounded memory/process cleanup and preservation of data. Run tests proportionate to these behaviors; do not add tests that only mirror implementation syntax.
 
 Before calling a milestone done, align EN/VI design/API docs and affected diagrams with implemented behavior, retain decision history, and state material gaps. Do not stage/commit user work automatically.
+
+## 6. Project closeout
+
+After final acceptance, shorten or retire the milestone plan and current handoff once their coordination role ends. Keep one learner walkthrough with the actual architecture, API, runbook, verification links and known limitations. Do not write a completion summary before the required work and evidence exist.

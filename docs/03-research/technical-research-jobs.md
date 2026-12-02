@@ -2,7 +2,7 @@
 
 **Documentation checked:** 2026-12-01.
 
-**Status:** PostgreSQL metadata and job tables are proposed for the MVP, not yet approved, version-pinned or runtime-validated. Designs below are for review.
+**Status:** This document preserves queue design research. PostgreSQL/Knex is the selected implementation baseline and the schema/admission services exist. Initial PostgreSQL tests ran, but independent review found two correctness defects; worker execution, lease recovery and media processing remain unimplemented. See [initial database evidence](../05-implementation/experiments/database-admission.md) and [review findings](../05-implementation/experiments/database-admission-review.md).
 
 Related: [FR-03, FR-06 through FR-09](../01-context/requirements-and-constraints.md), [upload flow](technical-research-upload.md). [Vietnamese version](technical-research-jobs.vi.md).
 
@@ -28,7 +28,7 @@ SQS hides in-flight messages and allows visibility extension, but standard queue
 
 With a separate broker, transactional outbox is one option for the database/message dual-write gap; retransmission still needs idempotency. [Transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
 
-**Recommendation:** PostgreSQL job tables and a separate worker process for the two-week MVP. This remains a work queue, with application-managed state and recovery. Keep RabbitMQ/SQS and outbox in the trade-off analysis rather than implementing another broker now. This is a scope-based assessment, not a benchmark result.
+**Recommendation:** PostgreSQL job tables and a separate worker process for the two-week MVP. This remains a work queue, with application-managed state and recovery. Keep RabbitMQ/SQS and outbox in the trade-off analysis rather than implementing another broker now. This is a scope-based assessment, not a benchmark result. Correctness is not established until the current review findings are fixed.
 
 ## 3. Proposed processing flow
 
@@ -47,7 +47,7 @@ With a separate broker, transactional outbox is one option for the database/mess
 - Lease expiration does not prove the old process is dead. Ownership tokens fence publication, not CPU usage. Manage child transcoding processes during restart/recovery; do not launch replacement work while the old process still runs in the chosen local model.
 - A unique job key does not provide exactly-once external effects. Execution may repeat; attempt-specific output and conditional READY updates protect logical results.
 - Database transactions cover video/job state, not object storage. Recovery is still needed after uploads or output writes that precede database updates.
-- Distinguish accepted-upload reservations from actual queued jobs to enforce backlog limits when uploads finish concurrently. Exact admission design remains open; an unlocked count followed by insertion is insufficient.
+- Distinguish accepted-upload reservations from actual queued jobs to enforce backlog limits when uploads finish concurrently. The current design uses five durable tokens transferred to a job/execution slot in a transaction; an unlocked count followed by insertion is insufficient. The claim implementation still has a reproduced missing-reservation defect.
 
 Do not promise strict FIFO or exactly-once execution. Aim for bounded retries and one valid published result per video/processing version.
 
@@ -65,4 +65,4 @@ Do not promise strict FIFO or exactly-once execution. Aim for bounded retries an
 | Concurrent upload completion near capacity | Admission/queue limits hold without losing accepted work |
 | Cleanup during execution | Active/published output and sources needed for retry remain intact |
 
-**Current evidence:** documentation research and design proposal only; no database, worker or experiments have been created/run. Next research the ABR pipeline, then synthesize the architecture and resolve pending technology choices.
+**Current evidence:** queue research informed the PostgreSQL/Knex baseline. Real PostgreSQL admission tests ran, but review reproduced an invalid claim and migration rollback failure. No worker claim loop, lease heartbeat, retry recovery or transcoding behavior has been implemented or tested. The next implementation gate is to resolve the database findings; see [progress](../05-implementation/progress.md).

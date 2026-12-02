@@ -2,7 +2,11 @@ openapi: 3.1.0
 info:
   title: Video Streaming API
   version: 0.1.0
-  description: Draft contract for the local VOD learning project. Routes are implemented in later milestones.
+  description: >-
+    Partial draft contract for the local VOD project. Only session creation,
+    session read and video status are described here; user-facing routes are
+    not implemented. Before implementing each operation, complete and align its
+    schema, statuses and errors with docs/02-design/api-contract.md.
 servers:
   - url: http://localhost:3000/api/v1
 paths:

@@ -1,6 +1,6 @@
 # API Contract — MVP Draft
 
-**Status:** intended contract for Express/TypeScript with an initial [OpenAPI 3.1 draft](../../apps/api/openapi.yaml). HTTP routes are not implemented yet. Validate endpoints, fields and errors against schema/storage; see the [implementation plan](../05-implementation/implementation-plan.md) and handoff defaults.
+**Status:** Intended HTTP behavior for Express/TypeScript. The running API currently exposes only `/health/live` and `/health/ready`; no user-facing routes below are implemented. The [OpenAPI 3.1 draft](../../apps/api/openapi.yaml) currently defines only session creation, session read and video status. This Markdown explains semantics; before implementing a route, align its complete fields/statuses/errors in OpenAPI and keep that schema the detailed HTTP contract. The table below includes additional proposed operations not yet covered by the draft.
 
 [Data model](data-and-states.md) · [System design](system-design.md) · [Decisions](../04-decisions/technical-decisions.md) · [Vietnamese version](api-contract.vi.md).
 
@@ -10,7 +10,7 @@ Define browser/backend requests, responses, waiting and recovery after lost resp
 
 Propose HTTP/JSON coordination and status polling for MVP. References: [HTTP semantics, RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html), [Problem Details, RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html). Business rules below are project-specific proposals.
 
-## 2. Operations
+## 2. Intended operations
 
 API prefix: `/api/v1`.
 
@@ -54,18 +54,20 @@ Example status response:
 }
 ```
 
-Two seconds is illustrative, not a fixed interval. Do not claim exact progress percentages without measurement. Slow polling in hidden tabs and back off on errors; status reads do not keep uploads alive.
+Two seconds is the initial visible-tab polling interval, not a measured or permanent value. Do not claim exact progress percentages without measurement. Slow polling in hidden tabs and back off on errors; status reads do not keep uploads alive.
 
 ## 4. Safe repetition and resume
 
-- **Creation:** replaying the same `Idempotency-Key`/payload returns the same resource with `200`, without another reservation. Different payload returns `409 IDEMPOTENCY_CONFLICT`. Persist mapping through session/replay lifetime, not only RAM; exact metadata retention remains open.
+- **Creation:** replaying the same `Idempotency-Key`/payload returns the same resource with `200`, without another reservation. Different payload returns `409 IDEMPOTENCY_CONFLICT`. Persist the key/fingerprint mapping and tombstone for the project lifetime unless an explicitly scoped reset is requested; never keep idempotency only in RAM.
 - **Receipt:** unique `(session_id, part_number)`; identical valid receipts may repeat. Different receipts require reconciliation, not silent equivalence. Accept writes only while unexpired UPLOADING.
 - **Completion:** one logical intent per session. Repeated calls return current state, without concurrent storage completion or duplicate jobs. Return `202` only after intent commit; lightweight backend/worker coordination continues without the browser.
 - **Lost mutation response:** success is unknown. Inspect state or repeat using the same operation key; do not generate a new key merely after timeout.
-- **Reload:** restore session ID/request key, inspect state/parts, reselect the file if needed and verify identity before sending missing parts. Fingerprinting remains open; filename/size are preliminary checks only.
+- **Reload:** restore session ID/request key, inspect state/parts, reselect the file if needed and verify full-file SHA-256 before sending missing parts. Compute it incrementally in a browser Web Worker with bounded memory; filename/size/mtime are not identity proof.
 - **Expired part URL:** check session, request a new URL for missing parts if still valid. Never revive EXPIRED sessions. Stop issuing URLs/accepting receipts during COMPLETING; reconcile previously issued/in-flight requests if completion fails.
 
 `Idempotency-Key` is this API's proposed convention. POST does not inherently make application mutations safe to repeat; server-side persistence/comparison implements that behavior.
+
+The browser sends at most two part PUTs concurrently and requests URLs in small batches. Retry transport errors with bounded backoff, then expose pause/resume rather than retrying forever. During active upload, heartbeat about every 30 seconds; status polling does not renew the session. Poll visibly around every two seconds initially, slow down in hidden tabs and back off on errors. These are starting values to validate, not measurements.
 
 ## 5. Errors
 
@@ -90,7 +92,7 @@ Use `Retry-After` when appropriate for temporary failure. Invalid media found as
 
 Propose playback fields `video_id`, `processing_version`, `attempt_id`, `protocol`, `manifest_url`, only when READY. Add `expires_at`/renewal rules if reads use expiring URLs; delivery remains open.
 
-Media reads must bind to the published video/attempt and permitted resources, never arbitrary client-supplied storage keys. A READY reference cannot lead to cleaned output. Media routes/proxy/direct-read mechanisms remain open.
+Use a fixed route such as `/media/:videoId/:attemptId/*resource`. Media reads bind to the published video/attempt and persisted relative-resource allowlist, never arbitrary client-supplied storage keys. Preserve relative playlist URIs and use correct MIME/Range behavior. Stream with backpressure, bounded memory and request cancellation. Never expose source/staging keys or rewrite a signed URL after signing. A READY reference cannot lead to cleaned output. The route remains intended design, not a live endpoint.
 
 Job claim/heartbeat, READY publication, retry and cleanup are internal operations, not browser endpoints. No user-facing deletion, source replacement or manual job retry in MVP. Do not add WebSockets/a broker solely for status updates.
 
@@ -103,4 +105,4 @@ Job claim/heartbeat, READY publication, retry and cleanup are internal operation
 - Failed video status remains readable; premature playback is rejected.
 - Exercise actual Chrome CORS/media reads, not just SDK calls.
 
-No running API exists. Next synthesize technology selection against these roles/designs and verification risks, then produce concrete schema/OpenAPI and the first prototype.
+The API process currently runs only liveness/readiness routes and checks PostgreSQL readiness. User-facing operations above remain unimplemented. Before a route is built, complete the OpenAPI schema for that operation and align response fields/statuses/errors with this document. The [implementation plan](../05-implementation/implementation-plan.md) tracks the execution gate.

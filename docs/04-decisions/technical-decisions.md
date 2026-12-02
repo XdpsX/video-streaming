@@ -23,20 +23,22 @@ The agent owns research, recommendations, implementation and verification within
 |---|---|---|
 | ADR-001 | Asynchronous video processing | Accepted direction |
 | ADR-002 | Direct multipart upload and resume | Accepted direction |
-| ADR-003 | Single-node SeaweedFS local evaluation | Selected for evaluation |
-| ADR-004 | PostgreSQL jobs versus a separate broker | Proposed |
+| ADR-003 | Single-node SeaweedFS local storage | Accepted for tested local configuration; broader storage behavior remains unverified |
+| ADR-004 | PostgreSQL jobs versus a separate broker | Selected initial design; database admission still needs correction |
 | ADR-005 | Multiple quality levels and ABR | Behavior accepted; tools/protocol open |
-| ADR-006 | FFmpeg/ffprobe media processing/inspection | Proposed |
-| ADR-007 | HLS and hls.js MVP playback | Proposed |
-| ADR-008 | Modular backend and separate worker, without microservices | Proposed |
-| ADR-009 | Upload reservations and retained execution slot during retry | Proposed |
-| ADR-010 | Separate video, upload, job and attempt lifecycles | Proposed |
-| ADR-011 | HTTP/JSON, polling and safely repeatable mutations | Proposed |
+| ADR-006 | FFmpeg/ffprobe media processing/inspection | Selected initial tools; processing not yet implemented |
+| ADR-007 | HLS and hls.js MVP playback | Selected initial playback design; not yet implemented |
+| ADR-008 | Modular backend and separate worker, without microservices | Accepted architecture direction |
+| ADR-009 | Upload reservations and retained execution slot during retry | Selected design; claim invariant needs correction |
+| ADR-010 | Separate video, upload, job and attempt lifecycles | Accepted data model direction |
+| ADR-011 | HTTP/JSON, polling and safely repeatable mutations | Accepted API direction; routes not implemented |
 | ADR-012 | Python/FastAPI, PostgreSQL and initial implementation stack | Superseded by ADR-013; historical rationale retained |
-| ADR-013 | User-selected Node.js + TypeScript + Express | Backend accepted; supporting libraries selected pending verification |
-| ADR-014 | Grouped docs, shared Mermaid and milestone handoff | Documentation implemented; application coding not started |
+| ADR-013 | Node.js + TypeScript + Express | Accepted backend; database library pins recorded; broad integration work remains |
+| ADR-014 | Grouped docs and shared Mermaid | Documentation organization implemented |
+| ADR-015 | Durable documentation lifecycle | Accepted |
+| ADR-016 | React + TypeScript + Vite frontend baseline | Accepted for implementation; UI not implemented |
 
-Entries record discussion on 2026-12-01. ADR-001 through ADR-012 preserve initial reasoning; ADR-013 updates the baseline to the user's Node.js/TypeScript/Express choice while inheriting applicable components. No prototype/benchmark exists; selection is not evidence of working behavior.
+Entries preserve alternatives and decisions over time. ADR-012 is historical and superseded; ADR-013 records the backend stack, ADR-015 governs document lifecycle, and ADR-016 records the current frontend choice. Decision status is separate from implementation/evidence status.
 
 ## ADR-001 — Asynchronous video processing
 
@@ -72,13 +74,13 @@ Entries record discussion on 2026-12-01. ADR-001 through ADR-012 preserve initia
 
 **Options reviewed:** LocalStack, SeaweedFS, Adobe S3Mock and Moto.
 
-**Current choice:** single-node SeaweedFS for evaluation, not verified primary-storage adoption. Documented local volumes, multipart and CORS make it a candidate worth testing.
+**Current choice:** single-node SeaweedFS 4.55 with a persistent local volume for this project's local storage. The recorded Chrome checks passed multipart with three parts, ETag/CORS visibility, exact byte/SHA-256 match, tampered/expired signature rejection and persistence after restart. This evidence covers the tested configuration, not resume after browser reload, resource limits or every S3 behavior. See [storage experiment](../05-implementation/experiments/local-runtime-and-storage.md).
 
 **Why not the others first:** LocalStack's current Hobby matrix excludes local persistence; S3Mock does not validate URL signatures/expiration and does not officially support persisted-data reuse across restarts; Moto persistence remains unverified. Unverified does not establish that Moto cannot support it.
 
 **Trade-offs:** S3 API compatibility is not whole-AWS emulation; another service and measured resource use are required.
 
-**Verification:** multipart, resume, CORS, temporary URLs, restart persistence, abort and resources. **Reconsider if:** tests fail or setup exceeds hardware/time constraints. [Evidence and sources](../03-research/technical-research-upload.md).
+**Remaining verification:** browser resume after reload, abort/recovery behavior and resource measurements. **Reconsider if:** these tests fail or setup exceeds hardware/time constraints. [Research](../03-research/technical-research-upload.md).
 
 ## ADR-004 — Proposed PostgreSQL job table
 
@@ -86,7 +88,7 @@ Entries record discussion on 2026-12-01. ADR-001 through ADR-012 preserve initia
 
 **Alternatives considered:** PostgreSQL job tables, RabbitMQ plus a database, SQS plus a database.
 
-**Proposal/rationale:** colocate metadata and jobs in PostgreSQL with a separate worker, reducing services and allowing video/job state in one transaction. The two-week budget and small local workload motivate this proposal.
+**Decision/rationale:** colocate metadata and jobs in PostgreSQL with a separate worker, reducing services and allowing video/job state in one transaction. The two-week budget and small local workload motivate this choice. The physical baseline exists, but review found correctness gaps that must be fixed before database admission can be accepted.
 
 **Why not a broker first:** more configuration/validation and a database/message dual-write gap, potentially requiring outbox. A broker remains useful if messaging becomes the learning priority or delivery needs become more complex.
 
@@ -114,11 +116,11 @@ Entries record discussion on 2026-12-01. ADR-001 through ADR-012 preserve initia
 
 **Options:** FFmpeg for encoding/packaging with ffprobe inspection, or add Shaka Packager after encoding.
 
-**Proposal/rationale:** FFmpeg/ffprobe cover the MVP roles with fewer tools. A separate packager is not required for one protocol, two quality levels and no DRM requirement.
+**Selection/rationale:** FFmpeg/ffprobe cover the MVP roles with fewer tools. A separate packager is not required for one protocol, two quality levels and no DRM requirement.
 
 **Trade-offs:** command, resource, timeout and subprocess management; one encoder process can consume many CPU threads. No speed comparison exists yet.
 
-**Verification:** audio/silent fixtures, resolutions, output completeness, kill/retry and CPU/RAM. **Reconsider if:** specialized packaging requirements emerge or tests fail. [Comparison, sources and experiments](../03-research/technical-research-media.md). Proposed only, not version-pinned or executed.
+**Verification:** audio/silent fixtures, resolutions, output completeness, kill/retry and CPU/RAM remain unrun. **Reconsider if:** specialized packaging requirements emerge or tests fail. [Comparison, sources and experiments](../03-research/technical-research-media.md). No FFmpeg version is pinned in the media worker because that component is not implemented.
 
 ## ADR-007 — Proposed HLS and hls.js
 
@@ -126,13 +128,13 @@ Entries record discussion on 2026-12-01. ADR-001 through ADR-012 preserve initia
 
 **Options:** HLS + hls.js, DASH with a player such as Shaka, both protocols, or custom ABR. Shaka can also play HLS.
 
-**Proposal/rationale:** HLS + hls.js using existing ABR, focusing on one validated pipeline. Both protocols are unnecessary for current requirements. Shaka remains valid but multi-protocol support is not needed; custom ABR exceeds the current focus.
+**Selection/rationale:** HLS + hls.js uses existing ABR and focuses on one pipeline. Both protocols are unnecessary for current requirements. Shaka remains valid but multi-protocol support is not needed; custom ABR exceeds the current focus.
 
 **Initial proposed settings:** MPEG-TS segments avoid an additional fMP4 initialization resource in the first version; fMP4 remains a valid alternative. Approximately 4-second segments start measurement; bitrates remain open. No format performance conclusion is claimed.
 
 **Trade-offs:** DASH implementation deferred; browser/library dependencies; correct segment preparation and CORS/distribution still required.
 
-**Verification:** Chrome, seeking, fast/slow network, actually played quality and buffering. **Reconsider if:** platforms/protocols expand or tests fail. [Sources and experiments](../03-research/technical-research-media.md). Proposed only, not version-pinned or executed.
+**Verification:** Chrome, seeking, fast/slow network, actually played quality and buffering remain unrun. **Reconsider if:** platforms/protocols expand or tests fail. [Sources and experiments](../03-research/technical-research-media.md). hls.js has not been added to the frontend.
 
 ## ADR-008 — Modular backend and separate worker
 
@@ -140,7 +142,7 @@ Entries record discussion on 2026-12-01. ADR-001 through ADR-012 preserve initia
 
 **Options:** one process; separate API/worker sharing codebase/modules; independent upload/video/job microservices.
 
-**Proposal/rationale:** the middle option preserves responsibility boundaries with less communication/operational setup. Worker restart is independent; language and DBMS count remain open.
+**Decision/rationale:** the middle option preserves responsibility boundaries with less communication/operational setup. API and worker are separate processes in one repository, can share modules/image, and share machine CPU/RAM. Independent process restart helps recovery exercises but requires durable ownership and child-process supervision. Language/DBMS are recorded in later decisions.
 
 **Trade-offs:** shared code/schema require discipline; full microservices deployment is deferred. **Verification:** worker failure preserves jobs and resource-limited API remains responsive. **Reconsider if:** independent deployment/scale/team requirements emerge. [System design](../02-design/system-design.md).
 
@@ -150,9 +152,9 @@ Entries record discussion on 2026-12-01. ADR-001 through ADR-012 preserve initia
 
 **Options:** count only at session creation; reject at completion despite earlier acceptance; or reserve capacity durably at admission.
 
-**Proposal/rationale:** reserve from five waiting-capacity tokens, then convert to a job without additional capacity. Starting execution moves to the single execution slot; retain that slot during retry waiting to preserve queue limits.
+**Decision/rationale:** reserve from five waiting-capacity tokens, then transfer the holder from session to job without additional capacity. Starting execution moves to the single execution slot; retain that slot during retry waiting to preserve queue limits. The current implementation has a reproduced defect: it can claim an unreserved queued job. Fix and regression-check the invariant before accepting the implementation.
 
-**Trade-offs:** slow uploads hold reservations and retries delay subsequent work; expiration and atomic capacity updates are necessary. Retry-slot retention is a proposed design refinement, not validated behavior.
+**Trade-offs:** slow uploads hold reservations and retries delay subsequent work; expiration and atomic capacity updates are necessary. Retry-slot retention is the selected design, but retry behavior has not been implemented or validated.
 
 **Verification:** concurrent creation/completion, failed active job with five waiting tokens occupied, restart and cleanup without reservation/slot leaks. **Reconsider if:** fairness/throughput requirements grow; revisit retry capacity or admission. [Details](../02-design/system-design.md).
 
@@ -164,9 +166,9 @@ Entries record discussion on 2026-12-01. ADR-001 through ADR-012 preserve initia
 
 **Proposal/rationale:** separate lifecycles, one logical job per video/version, recorded attempts and a publication pointer to validated output. Preserve execution history and distinguish failures.
 
-**Trade-offs:** more records/transitions and atomic coordination rules. Logical groups do not imply separate databases; splitting coordination stores requires a consistency redesign.
+**Trade-offs:** more records/transitions and atomic coordination rules. Logical groups do not imply separate databases; the current physical schema uses PostgreSQL. Splitting coordination stores requires a consistency redesign.
 
-**Verification:** repeated completion, three-attempt limit, stale-owner rejection and no READY pointers to partial/deleted output. **Reconsider if:** replacement/reprocessing requirements change or model complexity exceeds scope. [Detailed model](../02-design/data-and-states.md). No physical schema/runtime verification yet.
+**Verification:** initial physical schema/admission tests ran on PostgreSQL; review found an unreserved-job claim and failed rollback. Repeated completion, retry cap, stale-owner rejection and READY publication remain unimplemented/unverified. **Reconsider if:** replacement/reprocessing requirements change or model complexity exceeds scope. See [data model](../02-design/data-and-states.md), [initial database evidence](../05-implementation/experiments/database-admission.md) and [review](../05-implementation/experiments/database-admission-review.md).
 
 ## ADR-011 — HTTP/JSON coordination and polling
 
@@ -200,9 +202,9 @@ Entries record discussion on 2026-12-01. ADR-001 through ADR-012 preserve initia
 
 **Context/problem:** language preference supports motivation in a learning project. The user dislikes Python, wants a change from Java and explicitly selected Node.js + TypeScript + Express. Initial selection missed that constraint.
 
-**Decision:** Node.js/TypeScript/Express API and a separate Node.js/TypeScript worker. Inherit PostgreSQL jobs, SeaweedFS pending verification, FFmpeg/ffprobe, HLS/hls.js and Compose. Versions unpinned; no benchmark.
+**Decision:** Node.js/TypeScript/Express API and a separate Node.js/TypeScript worker. Use PostgreSQL jobs, SeaweedFS in the tested local configuration, FFmpeg/ffprobe, HLS/hls.js and Compose. Supporting versions are pinned in the manifests/lockfile where selected; broad integration and media validation remain incomplete. No benchmark.
 
-**Agent-selected supporting libraries:** Express 5 + Zod, Knex/pg with Knex migrations, AWS SDK for JavaScript v3, Vitest/Playwright and `child_process.spawn`. Do not silently substitute NestJS/Fastify. Avoid an initial ORM so job/recovery transactions and locks remain explicit.
+**Supporting libraries:** Express 5 and Knex/pg are in the current project; Knex migrations use its programmatic API. The AWS SDK for JavaScript v3 is the planned storage client. Vitest/Playwright are testing candidates, not installed dependencies. Do not silently substitute NestJS/Fastify. Avoid an initial ORM so job/recovery transactions and locks remain explicit.
 
 **Alternatives/change rationale:** Python/FastAPI withdrawn for user preference; Java/Spring does not provide the desired change; Go/Rust remain technically possible but were not preferred. No general language superiority claim; upload/jobs/media do not require Python.
 
@@ -210,14 +212,34 @@ Entries record discussion on 2026-12-01. ADR-001 through ADR-012 preserve initia
 
 **Verification:** same-connection transactions, claims/races/retries, SDK multipart/presign/CORS, streaming, subprocess/heartbeat and existing spikes/acceptance. **Reconsider if:** integration/resource evidence requires adjustments; do not change language against the user choice. [Updated baseline and sources](technology-selection.md).
 
-## ADR-014 — Documentation organization and Luna handoff
+## ADR-014 — Documentation organization and implementation handoff
 
 **Problem:** many root documents, unresolved implementation details and a learner needing diagrams/evidence for later review.
 
 **Options:** flat files and whole-project delegation, or grouped context/design/research/decisions/implementation docs with index and gated milestones.
 
-**Decision/rationale:** grouped docs, moved/relinked EN/VI pairs, one shared in-repo Mermaid source versioned with code instead of separate Figma/manual images. M0–M7 specify outputs/dependencies/gates; Luna performed a read-only audit, reviewer checks implementation evidence.
+**Decision/rationale:** grouped docs, moved/relinked EN/VI pairs, one shared in-repo Mermaid source versioned with code instead of separate Figma/manual images. The implementation plan specifies outputs/dependencies/gates and evidence is reviewed before acceptance.
 
-**Trade-offs:** old paths change; internal links repaired, external references should move to the index. Mermaid requires a supporting viewer; EN/VI still require synchronization. Handoff timing/bitrate/part-size values are initial engineering defaults, not measurements or individually user-approved requirements.
+**Trade-offs:** old paths change; internal links should resolve through the documentation index. Mermaid requires a supporting viewer; EN/VI pairs need synchronization. Durable technical defaults belong in the relevant design documents; temporary handoffs point there rather than owning the only explanation.
 
-**Verification:** local link and Mermaid parser checks; runtime gates unrun. **Reconsider if:** individual ADR files improve navigation or unsupported viewers need SVG exports. [Index](../README.md), [plan](../05-implementation/implementation-plan.md), [handoff](../05-implementation/luna-handoff.md).
+**Verification:** documentation links and Mermaid syntax were checked; actual runtime evidence is kept in the experiment reports. **Reconsider if:** individual ADR files improve navigation or unsupported viewers need SVG exports. [Index](../README.md), [plan](../05-implementation/implementation-plan.md), [handoff](../05-implementation/implementation-handoff.md).
+
+## ADR-015 — Durable documentation lifecycle
+
+**Problem:** durable design must remain understandable after temporary plans, issues or agent assignments are removed.
+
+**Decision:** project context, design/API, decisions, research and run instructions live with the codebase and explain current behavior, rationale, evidence and limitations. Plans/handoffs coordinate bounded work and point to durable sources; progress stores status and links; experiments preserve reproducible results, including failures and unresolved findings. Name durable files/headings by domain or behavior, not milestone, issue or implementer. The repository [AI-assisted SDLC](../../AGENTS.md#ai-assisted-sdlc-durable-workflow-for-every-session) is the canonical workflow.
+
+**Trade-offs:** some material appears in both EN and VI, so paired edits and link checks are required. Historical evidence remains separate from current design; ADRs summarize decisions and link to research instead of duplicating it.
+
+**Verification:** documentation index describes ownership/lifecycle; EN/VI links and local links are checked when documents change. Temporary coordination files can be retired only after their unique decisions/evidence have durable homes and incoming links are repaired.
+
+## ADR-016 — React + TypeScript + Vite frontend
+
+**Problem:** organize upload state, status and playback UI while keeping the browser implementation learnable and bounded.
+
+**Decision:** use React + TypeScript + Vite for the frontend. Build static assets for Express to serve; use Vite's dev server during development. Keep display components separate from upload/resume, incremental file-hashing and player lifecycle modules. Use hls.js when playback is implemented. This adds no runtime service.
+
+**Alternatives and rationale:** vanilla TypeScript has fewer dependencies but requires more manual DOM/state coordination; Vue is also suitable; Angular has no separate learning target in this project. React's component/state model fits the expected upload and status screens. This is a fit assessment, not a benchmark or claim of universal superiority. Do not add Next.js/SSR, Redux or a UI component suite without a demonstrated need.
+
+**Status and verification:** decision accepted; no React dependencies or UI flow are currently implemented. Add supported, compatible pinned versions and update the lockfile only after the preceding database gate is accepted. Verify upload hashing stays off the UI thread with bounded memory and that player resources are cleaned up during lifecycle changes.

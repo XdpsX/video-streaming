@@ -119,21 +119,21 @@ Xem [Nhật ký quyết định kỹ thuật](../04-decisions/technical-decision
 | D-03 | Chọn công nghệ theo bài toán; không giới hạn ở Java | Đã thống nhất |
 | D-04 | Ưu tiên local, không tốn chi phí cloud; tìm hiểu giả lập AWS | Đã thống nhất mục tiêu; cần kiểm tra tính khả thi |
 | D-05 | Xử lý video bất đồng bộ | Đã thống nhất |
-| D-06 | Chuyển mã, hai mức chất lượng và ABR | Đã thống nhất phạm vi MVP; chưa chốt giao thức và cấu hình mã hóa |
-| D-07 | Direct upload kết hợp multipart theo API S3, thử lại và resume sau reload | Đã thống nhất hướng; storage local cần được kiểm chứng trước khi chốt |
-| D-08 | Phục hồi, idempotency, tiêu chí sẵn sàng và cleanup | Đã thống nhất hành vi MVP; chưa chốt cơ chế sự kiện và đối soát |
+| D-06 | Chuyển mã, hai mức chất lượng và ABR | Đã thống nhất phạm vi MVP; thiết kế khởi đầu H.264/AAC + HLS VOD, chờ fixture/số đo để chốt encoder |
+| D-07 | Direct upload kết hợp multipart theo API S3, thử lại và resume sau reload | Đã thống nhất hướng; SeaweedFS local qua kiểm tra tương thích, resume và tài nguyên vẫn cần bằng chứng |
+| D-08 | Phục hồi, idempotency, tiêu chí sẵn sàng và cleanup | Đã thống nhất hành vi MVP; thiết kế hiện tại dùng polling và ownership/reconciliation trong database, chưa triển khai |
 | D-09 | CDN hoặc mô phỏng cache trên local | Cache local là phần mở rộng tùy chọn; phân phối toàn cầu là bài tập thiết kế |
-| D-10 | Kiểm chứng SeaweedFS một node làm storage local | Đã đồng ý ứng viên kiểm chứng; cần đạt các kiểm tra tương thích trước khi dùng làm storage chính |
+| D-10 | SeaweedFS một node cho storage local | Chấp nhận cấu hình local đã thử; xem [bằng chứng storage](../05-implementation/experiments/local-runtime-and-storage.md) |
 
-Đã có [baseline công nghệ cho triển khai](../04-decisions/technology-selection.vi.md), cập nhật ở ADR-013 theo lựa chọn Node.js + TypeScript + Express của người dùng; ADR-012 giữ lịch sử Python đã bị thay thế. Bảng ban đầu phía trên giữ bối cảnh thảo luận. SeaweedFS và các tích hợp vẫn phải được kiểm chứng; chưa triển khai/test đạt hoặc dùng AWS S3/SQS thật.
+Baseline hiện tại trong [lựa chọn công nghệ](../04-decisions/technology-selection.vi.md) gồm Node.js + TypeScript + Express và React + TypeScript + Vite; ADR-012 giữ lịch sử Python đã bị thay thế. Bảng ban đầu phía trên giữ bối cảnh thảo luận. SeaweedFS đạt các bài kiểm tra local; PostgreSQL admission còn finding cần sửa. Chưa triển khai AWS S3/SQS thật hoặc có bằng chứng xử lý media.
 
 ## 6. Phát biểu bài toán
 
 Xây dựng hệ thống VOD hỗ trợ upload và phát video đáng tin cậy với nhiều kích thước file, điều kiện mạng và khả năng thiết bị khác nhau; đồng thời giải quyết giới hạn tài nguyên xử lý, phục hồi sau lỗi, tính nhất quán của trạng thái phân tán và khả năng mở rộng phân phối nội dung.
 
-## 7. Bước tiếp theo — Yêu cầu & Ràng buộc
+## 7. Danh sách câu hỏi phạm vi
 
-Bộ yêu cầu MVP ban đầu đã được ghi tại [requirements-and-constraints.vi.md](requirements-and-constraints.vi.md). Danh sách dưới đây tiếp tục được dùng để làm rõ các chi tiết còn mở trước khi triển khai.
+Bộ yêu cầu MVP đã được ghi tại [requirements-and-constraints.vi.md](requirements-and-constraints.vi.md). Danh sách dưới đây giữ bối cảnh câu hỏi cần xem lại nếu phạm vi thay đổi; đây không phải bước phải hoàn tất trước khi tiếp tục implementation.
 
 Xác định yêu cầu chức năng và phi chức năng trước khi chọn kiến trúc:
 
@@ -148,7 +148,7 @@ Xác định yêu cầu chức năng và phi chức năng trước khi chọn ki
 - Năng lực phần cứng local, ràng buộc không tốn chi phí cloud và giới hạn công cụ giả lập.
 - Ranh giới MVP rõ ràng và tiêu chí nghiệm thu đo lường được.
 
-Các con số phía trên là kịch bản học tập, chưa phải yêu cầu năng lực đã được phê duyệt. Giai đoạn tiếp theo cần tách mục tiêu thử nghiệm thực tế trên local khỏi mục tiêu thiết kế giả định ở quy mô production.
+Các con số phía trên là kịch bản học tập, chưa phải yêu cầu năng lực đã được phê duyệt. Các mục tiêu thử nghiệm local và giả định production cần được tách rõ.
 
 ## 8. Quy trình thực hiện đề xuất
 

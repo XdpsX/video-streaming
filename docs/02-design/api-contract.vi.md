@@ -1,6 +1,6 @@
 # Hợp đồng API — Bản nháp MVP
 
-**Trạng thái:** hợp đồng dự kiến cho Express/TypeScript, có [bản nháp OpenAPI 3.1](../../apps/api/openapi.yaml). HTTP route chưa triển khai. Endpoint, trường và mã lỗi cần kiểm chứng cùng schema/storage; xem [kế hoạch](../05-implementation/implementation-plan.vi.md) và mặc định trong handoff.
+**Trạng thái:** Hành vi HTTP dự kiến cho Express/TypeScript. API đang chạy hiện chỉ có `/health/live` và `/health/ready`; chưa triển khai route người dùng nào bên dưới. [Bản nháp OpenAPI 3.1](../../apps/api/openapi.yaml) hiện chỉ khai báo tạo session, đọc session và trạng thái video. Markdown giải thích semantics; trước khi triển khai route, phải đồng bộ đầy đủ field/status/error trong OpenAPI và dùng schema đó làm hợp đồng HTTP chi tiết. Bảng dưới có các thao tác dự kiến chưa được OpenAPI mô tả.
 
 [Thiết kế dữ liệu](data-and-states.vi.md) · [Thiết kế tổng thể](system-design.vi.md) · [Nhật ký quyết định](../04-decisions/technical-decisions.vi.md) · [Bản tiếng Anh](api-contract.md).
 
@@ -10,7 +10,7 @@ API là thỏa thuận giữa trang web và backend: gửi yêu cầu gì, nhậ
 
 Đề xuất dùng HTTP/JSON cho điều phối, polling trạng thái trong MVP. Tham khảo ngữ nghĩa HTTP và định dạng lỗi chuẩn: [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html), [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html). Các quy tắc nghiệp vụ bên dưới là thiết kế riêng của project.
 
-## 2. Các thao tác
+## 2. Các thao tác dự kiến
 
 Tiền tố API: `/api/v1`.
 
@@ -54,18 +54,20 @@ Ví dụ phản hồi trạng thái video:
 }
 ```
 
-Hai giây là ví dụ, chưa phải lịch polling đã chốt. Không hiển thị phần trăm xử lý chính xác nếu chưa đo được; ưu tiên bước và trạng thái đúng. Client giảm tần suất khi tab ẩn và backoff khi lỗi; polling GET không giữ upload sống.
+Hai giây là khoảng polling ban đầu khi tab hiển thị, chưa phải số đo hay giá trị cố định. Không hiển thị phần trăm xử lý chính xác nếu chưa đo được; ưu tiên bước và trạng thái đúng. Client giảm tần suất khi tab ẩn và backoff khi lỗi; polling GET không giữ upload sống.
 
 ## 4. Gọi lại an toàn và resume
 
-- **Tạo phiên:** cùng `Idempotency-Key` và cùng nội dung trả lại cùng tài nguyên với `200` khi replay; không lấy thêm reservation. Cùng key nhưng nội dung khác trả `409 IDEMPOTENCY_CONFLICT`. Lưu mapping đủ vòng đời phiên và khả năng replay, không chỉ trong RAM; thời hạn lưu metadata cụ thể còn mở.
+- **Tạo phiên:** cùng `Idempotency-Key` và cùng nội dung trả lại cùng tài nguyên với `200` khi replay; không lấy thêm reservation. Cùng key nhưng nội dung khác trả `409 IDEMPOTENCY_CONFLICT`. Giữ mapping key/fingerprint và tombstone trong vòng đời project, trừ khi có scoped reset được chỉ định rõ; không chỉ lưu trong RAM.
 - **Part receipt:** một khóa `(session_id, part_number)`; receipt lặp được chấp nhận nếu vẫn đúng với storage. Receipt khác cần đối chiếu phiên/storage, không âm thầm coi là cùng dữ liệu. Chỉ chấp nhận ghi receipt khi UPLOADING còn hạn.
 - **Complete:** mỗi phiên có một ý định complete logic. Gọi lặp trả trạng thái hiện có; không gọi complete storage đồng thời hay tạo job mới. `202` chỉ trả sau khi ý định đã commit. Tác vụ điều phối/đối soát nhẹ của backend hoặc worker tiếp tục việc hoàn tất, không phụ thuộc browser còn mở.
 - **Mất mạng sau thao tác ghi:** client không biết thành công hay thất bại; hỏi lại trạng thái hoặc dùng đúng khóa thao tác cũ. Không tạo khóa mới chỉ vì timeout.
-- **Reload:** khôi phục session ID/request key từ local, đọc trạng thái/part, chọn lại file nếu cần và xác minh đúng nội dung trước khi gửi phần thiếu. Quy tắc fingerprint cụ thể còn mở; metadata tên/size chỉ là kiểm tra sơ bộ.
+- **Reload:** khôi phục session ID/request key từ local, đọc trạng thái/part, chọn lại file nếu cần và so SHA-256 toàn file trước khi gửi phần thiếu. Tính hash incremental trong browser Web Worker với bộ nhớ hữu hạn; tên/size/mtime không chứng minh cùng file.
 - **URL part hết hạn:** hỏi trạng thái; nếu phiên còn sống, xin URL mới cho phần thiếu. Không kéo dài phiên đã EXPIRED. Dừng cấp URL/receipt khi COMPLETING; URL đã phát/request đang bay cần được đối soát nếu làm complete thất bại.
 
 `Idempotency-Key` là quy ước đề xuất của API này. HTTP POST tự nó không bảo đảm gọi lại an toàn; phải triển khai quy tắc lưu và đối chiếu phía server.
+
+Browser gửi tối đa hai part PUT đồng thời và xin URL theo batch nhỏ. Retry lỗi truyền tải với backoff hữu hạn, sau đó hiển thị pause/resume thay vì thử mãi. Khi đang upload, heartbeat khoảng 30 giây; polling trạng thái không gia hạn session. Ban đầu poll khoảng hai giây khi tab đang hiển thị, giảm nhịp khi tab ẩn và backoff khi lỗi. Đây là giá trị khởi đầu cần kiểm chứng, không phải số đo.
 
 ## 5. Lỗi rõ ràng để UI xử lý
 
@@ -90,7 +92,7 @@ Server có thể trả `Retry-After` cho lỗi tạm thời khi có thời gian 
 
 Đề xuất playback response có `video_id`, `processing_version`, `attempt_id`, `protocol`, `manifest_url`; chỉ trả khi READY. Nếu URL đọc có hạn thì thêm `expires_at` và quy tắc gia hạn, chưa chốt cơ chế phân phối.
 
-Điểm đọc media phải ràng buộc với video/attempt đã công bố, chỉ cho phép file thuộc output hợp lệ; không nhận object key tùy ý từ client. READY cũ không được trỏ sang attempt bị cleanup. Chưa chốt đường dẫn media/proxy hoặc cơ chế direct read.
+Dùng route cố định, ví dụ `/media/:videoId/:attemptId/*resource`. Đọc media phải gắn với video/attempt đã công bố và allowlist resource tương đối được lưu; không nhận object key tùy ý từ client. Giữ URI tương đối trong playlist, trả MIME/Range phù hợp. Stream có backpressure, bộ nhớ hữu hạn và hỗ trợ hủy request. Không lộ source/staging key hoặc sửa signed URL sau khi ký. READY không được trỏ output đã cleanup. Đây là design dự kiến, chưa phải endpoint đang chạy.
 
 Claim/heartbeat job, publish READY, retry và cleanup là thao tác nội bộ, không phải endpoint công khai cho browser. MVP chưa có endpoint người dùng xóa video, thay nguồn hoặc retry job thủ công. Không thêm WebSocket/broker chỉ để hiển thị trạng thái.
 
@@ -103,4 +105,4 @@ Claim/heartbeat job, publish READY, retry và cleanup là thao tác nội bộ, 
 - Video FAILED trả được trạng thái có lý do; playback chưa READY bị từ chối.
 - Kiểm tra CORS và media read thật trên Chrome, không chỉ gọi API bằng SDK.
 
-Chưa có API chạy được. Bước tiếp theo: tổng hợp lựa chọn công nghệ theo vai trò và thiết kế hiện có, chốt phương án triển khai cùng rủi ro kiểm chứng; sau đó viết schema/OpenAPI cụ thể và prototype đầu tiên.
+Process API hiện chỉ có liveness/readiness và kiểm tra readiness PostgreSQL. Các thao tác người dùng ở trên chưa triển khai. Trước khi code route, hoàn chỉnh OpenAPI cho thao tác đó và đồng bộ response field/status/error với tài liệu này. [Kế hoạch](../05-implementation/implementation-plan.vi.md) ghi cổng triển khai.

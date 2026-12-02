@@ -1,28 +1,32 @@
 # System Design — Initial Synthesis
 
-**Status:** intended design, not implemented or runtime-validated. The current [stack](../04-decisions/technology-selection.md) follows ADR-013; [implementation plan](../05-implementation/implementation-plan.md) and handoff define the next execution milestones.
+**Status:** The current code has Express liveness/readiness endpoints, a worker scaffold and a static Vite placeholder. PostgreSQL schema/admission code exists but has unresolved review findings. SeaweedFS multipart, signature/expiry, CORS/ETag and restart-persistence checks are accepted for the tested local configuration. All other user-facing flow below is intended design. See [progress](../05-implementation/progress.md), [storage evidence](../05-implementation/experiments/local-runtime-and-storage.md) and [database review](../05-implementation/experiments/database-admission-review.md).
 
 [Requirements](../01-context/requirements-and-constraints.md) · [Decision log](../04-decisions/technical-decisions.md) · [Vietnamese version](system-design.vi.md).
 
 ## 1. Roles
 
-See the shared [architecture and flow diagrams](diagrams.md). The media delivery role is implemented initially inside the API, not as a fifth runtime service.
+See the shared [architecture and flow diagrams](diagrams.md). Media delivery is planned inside the API, not as a fifth runtime service.
 
 | Role | Responsibility | Current technology status |
 |---|---|---|
-| Web page | File selection, status and playback | HTML/CSS, TypeScript/Vite and hls.js baseline |
-| Backend API | Admission, validation, coordination and status | User-selected Node.js + TypeScript + Express |
-| Durable data store | Video/session/job records | PostgreSQL baseline; no second DBMS currently justified |
-| Object storage | Source/output bytes | SeaweedFS selected for evaluation |
-| Worker | Long-running work | Separate Node.js/TypeScript process controlling FFmpeg/ffprobe |
-| Media delivery endpoint | Serve playlists/segments | Publication-checked API streaming route; pending verification |
+| Web page | Upload, resume, status and playback UI | Intended: React + TypeScript + Vite; currently a static placeholder, with no React dependency or UI flow |
+| Backend API | HTTP coordination, validation, status and published-media reads | Node.js + TypeScript + Express; currently only liveness/readiness routes |
+| Durable data store | Video/session/job records | PostgreSQL 18.6 and Knex physical schema/admission code exist; rejecting claims without reservations and fixing migration rollback are pending |
+| Object storage | Source/output bytes | SeaweedFS 4.55 local configuration passed the recorded browser checks; application upload routes are not implemented |
+| Worker | Long-running work | Separate Node.js/TypeScript process is scaffolded; job claiming, FFmpeg/ffprobe and recovery are not implemented |
+| Media delivery endpoint | Serve playlists/segments | Intended publication-checked API streaming route; not implemented or verified |
 
-These are logical roles, not mandatory separate services/containers. API and worker may share repository, business modules and image with separate commands. Propose a modular backend rather than separate upload/video/job microservices.
+These are logical responsibilities, not a request for extra services. The API and worker are separate processes/entrypoints in the same repository; they can share modules and a container image with different commands. They share the machine's CPU and RAM. Separate processes make restart/recovery and responsibility boundaries easier to exercise, but require durable ownership and process supervision. Do not split upload/video/job into microservices.
+
+### Planned frontend boundaries
+
+Use React components to render screens and current state. Keep multipart upload/retry/resume in an upload module; calculate full-file identity incrementally in a browser Web Worker with bounded memory so hashing does not block the UI thread. A player module owns hls.js setup, events and cleanup. This browser Web Worker is neither the backend media worker nor a Node.js `worker_threads` process. This is intended design; `apps/web` currently contains only a Vite placeholder. Its `index.html` text still names a milestone and must be replaced when the React shell is implemented.
 
 ## 2. A video's journey
 
 1. **Create session:** validate declared metadata/capacity, persist a reservation and video/session, then initiate storage multipart. Make intermediate steps recoverable; database and storage do not share a transaction.
-2. **Upload:** browser sends parts directly using temporary URLs. Persist session identity and confirmed parts; reconcile storage during resume/completion. Settle file reselection/identity before implementation.
+2. **Upload:** browser sends parts directly using temporary URLs. Persist session identity and confirmed parts; reconcile storage during resume/completion. On reload, reselect the file if needed and compare full-file SHA-256 before resuming.
 3. **Activity:** browser reports progress/heartbeat to the API, which extends only valid sessions. Verify actual parts during resume/completion. This proposed mechanism applies inactivity expiration despite direct byte transfer.
 4. **Complete:** conditionally claim completion ownership, call storage complete, verify the object and atomically record video eligibility for validation plus one job in the database. Duplicate callbacks do not add jobs.
 5. **Process:** worker acquires the execution slot/job, validates actual media before transcoding, fails invalid input, otherwise creates and packages suitable renditions.
@@ -34,9 +38,9 @@ Content validation may run inside the asynchronous job to avoid holding the API 
 
 ## 3. Logical data groups
 
-See [data and state design](data-and-states.md) for fields, guarded transitions and atomic changes. This remains a logical model without DBMS selection.
+See [data and state design](data-and-states.md) for fields, guarded transitions and atomic changes. The PostgreSQL/Knex migration is the current physical baseline; because the admission/claim and rollback findings remain unresolved, it is not yet accepted as a correct implementation.
 
-These are not a final schema or commitment to one DBMS.
+The table below explains responsibilities; physical table/constraint details are in the migration and data model.
 
 | Group | Main data | Purpose |
 |---|---|---|
@@ -62,11 +66,11 @@ Video PROCESSING includes validation and retry waiting for an already started jo
 
 ### Five waiting jobs and one execution slot
 
-**Proposal:** reserve a waiting-capacity token for each admitted upload. Upload reservations not yet executing plus queued jobs never exceed five. Starting a job moves it to the single execution slot and releases waiting capacity. Properly revoked expired/failed sessions release reservations.
+**Design:** reserve a waiting-capacity token for each admitted upload. Upload reservations not yet executing plus queued jobs never exceed five. Starting a job transfers its reservation to the single execution slot. Expired/failed sessions release reservations only through guarded state transitions. The implementation currently needs corrections: an unreserved queued job can be claimed and migration rollback fails; see [review findings](../05-implementation/experiments/database-admission-review.md).
 
 An executing job retains its execution slot through RETRY_WAIT until another attempt or terminal completion; it does not rejoin a full five-job waiting budget. This preserves limits but makes later jobs wait during transient failures. Bounded retries/timeouts limit slot occupation; timing requires validation.
 
-Protect reservation transfers/releases with transactions/locking or equivalent coordination. An unlocked count followed by creation is insufficient under concurrent requests. Schema/SQL remain open.
+Protect reservation transfers/releases with transactions/locking or equivalent coordination. An unlocked count followed by creation is insufficient under concurrent requests. A PostgreSQL/Knex physical schema exists; its missing-reservation claim and rollback defects remain under review.
 
 ## 5. Failure and recovery
 
@@ -83,12 +87,13 @@ Protect reservation transfers/releases with transactions/locking or equivalent c
 
 Reconciliation is a lightweight periodic application/worker task, not automatically another service. Recover intermediate states with ownership/leases, bounded retries and diagnostic errors. Do not hold long database transactions across storage calls.
 
-## 6. Open choices and next steps
+## 6. Remaining design and verification work
 
 - Current [technology baseline](../04-decisions/technology-selection.md): Node.js/TypeScript API/worker, Express API, PostgreSQL metadata/jobs; no second DBMS/microservices required by current needs.
-- Validate storage/media/browser behavior with pinned versions.
-- Choose media delivery. First evaluate a controlled read route for published output; direct readable bucket/prefix access needs staging protection. URL hiding alone is insufficient publication control.
-- Finalize API/schema, media validation, heartbeat/lease/backoff timing, resource budgets and disk admission checks.
+- Fix job claims that lack a reservation and migration rollback before implementing upload routes.
+- Recorded browser checks verified storage multipart, CORS/ETag, signature/expiry rejection and restart persistence. Resume-after-reload and resource measurements remain unverified; media behavior is not tested yet.
+- Implement and verify the selected publication-checked API streaming route for published output. A directly readable bucket/prefix requires separate staging protection; hiding a URL alone is insufficient.
+- Complete the OpenAPI contract before implementing each route; test the initial media/worker timing defaults and disk admission limits against real fixtures/resources.
 - Measure baseline before adopting numerical acceptance thresholds; performance is not demonstrated yet.
 
 After stack synthesis, implement incrementally: upload → job → one playable output, then resume, two-level ABR, recovery and cleanup. One output is an intermediate development milestone, not a replacement for two-level ABR acceptance.

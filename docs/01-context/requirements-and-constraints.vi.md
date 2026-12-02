@@ -1,6 +1,6 @@
 # Video Streaming — Yêu cầu & Ràng buộc
 
-**Trạng thái:** Đã thống nhất phạm vi MVP và chính sách vận hành. Đã có [lựa chọn công nghệ triển khai ban đầu](../04-decisions/technology-selection.vi.md); chưa kiểm chứng tích hợp. Các ngưỡng hiệu năng cần đo baseline trên local.
+**Trạng thái:** Đã thống nhất phạm vi MVP và chính sách vận hành. Stack hiện tại nằm trong [lựa chọn công nghệ](../04-decisions/technology-selection.vi.md). Kiểm tra môi trường và storage local đã đạt với cấu hình được thử. Admission PostgreSQL còn cần sửa; các tích hợp sau chưa hoàn tất. Ngưỡng hiệu năng cần đo baseline local.
 
 Bối cảnh: [Xác định bài toán](problem-definition.vi.md). Bản tiếng Anh: [requirements-and-constraints.md](requirements-and-constraints.md).
 
@@ -16,16 +16,16 @@ Bối cảnh: [Xác định bài toán](problem-definition.vi.md). Bản tiếng
 | Môi trường | Có Docker/WSL2 |
 | Dung lượng đĩa | Có thể dành khoảng 100 GB cho project |
 | Cloud | Ưu tiên local, không tốn chi phí cloud; chỉ giả lập khi hữu ích và khả thi |
-| UI | Tối giản: upload, trạng thái và xem video |
+| UI | React + TypeScript tối giản cho upload, trạng thái và playback |
 
 Ngân sách đĩa bao gồm file nguồn, media được tạo, file tạm, dữ liệu ứng dụng và hạ tầng phát triển. Đây là giới hạn tài nguyên, không phải mục tiêu cần dùng hết. Không bao gồm quyền xóa dữ liệu local ngoài project.
 
 ## 2. Giới hạn đầu vào và thử nghiệm local
 
-- Kích thước file tối đa: 500 MB.
-- Thời lượng tối đa: 5 phút.
-- Độ phân giải đầu vào tối đa: 1080p; chưa chốt cách kiểm tra kích thước hình ảnh cụ thể.
-- Đầu vào ban đầu: container MP4 với video H.264, không có tiếng hoặc có một audio track AAC. Đầu vào audio khác bị từ chối với lý do rõ ràng; chưa chốt các kiểm tra media chi tiết.
+- Kích thước file tối đa: 500.000.000 byte (500 MB hệ thập phân).
+- Thời lượng tối đa: 300 giây.
+- Sau khi chuẩn hóa rotation, cạnh dài của video hiển thị không vượt quá 1920 pixel và cạnh ngắn không vượt quá 1080 pixel, áp dụng cho cả nguồn ngang lẫn dọc (bao gồm 1080×1920). Giữ tỷ lệ khung hình và không upscale.
+- Đầu vào ban đầu: container MP4 với video H.264, không có tiếng hoặc có một audio track AAC. Từ chối rõ HDR/high-bit-depth hoặc track không hỗ trợ; chốt điều kiện probe cụ thể bằng fixture trước khi làm worker.
 - Clip phát triển thường ngày: 30–60 giây; dùng clip dài hoặc lớn hơn để kiểm tra giới hạn và phục hồi.
 - Mục tiêu xem local: 1–3 người xem đồng thời. Cần thử nhiều lượt upload; chưa chốt số upload đồng thời cụ thể.
 - Ban đầu chỉ chạy một job chuyển mã tại một thời điểm; các job đã tiếp nhận khác chờ xử lý.
@@ -47,7 +47,7 @@ Ngân sách đĩa bao gồm file nguồn, media được tạo, file tạm, dữ
 | FR-09 | Có cơ chế dọn upload bỏ dở và output của lần xử lý thất bại | Tạo upload dở dang và output thất bại; chạy cleanup, kiểm tra dữ liệu được dọn mà không ảnh hưởng dữ liệu đang hoạt động hoặc đã sẵn sàng |
 | FR-10 | Hiển thị trạng thái upload, xử lý và playback cơ bản trên UI tối giản | Người dùng có thể upload, xem tiến độ/trạng thái hoặc lỗi và mở video đã sẵn sàng |
 
-Hướng upload đã thống nhất là direct upload kết hợp multipart theo API S3; SeaweedFS cần kiểm chứng trước khi dùng làm storage chính. Nghiên cứu [upload](../03-research/technical-research-upload.vi.md), [job](../03-research/technical-research-jobs.vi.md) và [media](../03-research/technical-research-media.vi.md) được tổng hợp thành baseline hiện tại ở ADR-013: Node.js/TypeScript/Express, bảng job PostgreSQL và HLS/hls.js; chưa có kết quả runtime.
+Hướng upload đã thống nhất là direct upload kết hợp multipart theo API S3. SeaweedFS đã qua các bài kiểm tra tương thích local được ghi lại; resume sau reload và giới hạn tài nguyên vẫn cần bằng chứng. PostgreSQL metadata/job là thiết kế đã chọn nhưng admission implementation hiện còn finding review chưa xử lý. Xem nghiên cứu [upload](../03-research/technical-research-upload.vi.md), [job](../03-research/technical-research-jobs.vi.md), [media](../03-research/technical-research-media.vi.md), [nhật ký quyết định](../04-decisions/technical-decisions.vi.md) và [tiến độ](../05-implementation/progress.md).
 
 ### 3.1 Chính sách vận hành đã thống nhất
 
@@ -97,4 +97,4 @@ Tùy chọn sau khi luồng bắt buộc hoạt động: thử nghiệm cache hi
 
 Chỉ thảo luận thiết kế: CDN toàn cầu và số người xem ở quy mô production. Production readiness không phải tiêu chí hoàn thành. Các loại trừ về livestream và tính năng nghiệp vụ YouTube khác vẫn giữ nguyên.
 
-Bước tiếp theo: nghiên cứu phương án upload có resume, job bền vững và ABR; làm rõ chi tiết kỹ thuật còn lại, sau đó chọn kiến trúc và công nghệ phù hợp giới hạn hai tuần. Nếu cần giảm phạm vi, phải ghi nhận rõ thay vì coi một yêu cầu chưa kiểm chứng là đã hoàn thành.
+Bước tiếp theo: sửa finding PostgreSQL admission trước khi làm upload route. Sau đó kiểm chứng upload/resume, worker và ABR theo tiêu chí nghiệm thu. Nếu cần giảm phạm vi, phải ghi nhận rõ thay vì coi yêu cầu chưa kiểm chứng là đã hoàn thành.

@@ -1,6 +1,6 @@
 # Thiết kế dữ liệu và trạng thái
 
-**Trạng thái:** mô hình logic đã có schema vật lý PostgreSQL/Knex tại `packages/db/migrations/001_initial_schema.mjs`. M1 đã kiểm chứng tính idempotent khi tạo session, giới hạn năm reservation chờ và một execution slot trên PostgreSQL 18.6; HTTP route và các chuyển trạng thái về sau chưa triển khai. Xem [bằng chứng M1](../05-implementation/experiments/m1-database.md).
+**Trạng thái:** Đã có schema vật lý PostgreSQL/Knex và service admission/claim trong `packages/db/`. Chưa nghiệm thu tính đúng: review tái hiện claim job không có reservation chờ và lỗi rollback migration. Ba test PostgreSQL ban đầu pass nhưng chưa bao phủ hai trường hợp này. Xem [bằng chứng ban đầu](../05-implementation/experiments/database-admission.md) và [finding review](../05-implementation/experiments/database-admission-review.md). HTTP route và các chuyển trạng thái vòng đời sau vẫn chưa triển khai.
 
 [Thiết kế tổng thể](system-design.vi.md) · [Nhật ký quyết định](../04-decisions/technical-decisions.vi.md) · [Bản tiếng Anh](data-and-states.md).
 
@@ -10,7 +10,7 @@ Các thao tác browser/API tương ứng được mô tả trong [hợp đồng 
 
 Người dùng upload `chuyen-di.mp4`. Hệ thống tạo video `V1`, phiên upload `U1`, rồi job `J1`. Worker chạy lần đầu `A1`, bị dừng; lần thứ hai `A2` thành công. Người xem vẫn thấy một video V1; chỉ output A2 được công bố. A1 được giữ đủ thông tin để điều tra và dọn dữ liệu dở dang.
 
-Đó là lý do tách video, phiên upload, job và attempt thay vì dùng một bản ghi duy nhất cho mọi việc. Các nhóm bên dưới không bắt buộc là bảng riêng hoặc database riêng; ánh xạ vật lý sẽ theo quyết định công nghệ.
+Đó là lý do tách video, phiên upload, job và attempt thay vì dùng một bản ghi duy nhất cho mọi việc. Các nhóm bên dưới không cần database riêng; ánh xạ vật lý hiện tại nằm trong migration Knex.
 
 ## 2. Những nhóm bản ghi cần giữ
 
@@ -23,11 +23,25 @@ Người dùng upload `chuyen-di.mp4`. Hệ thống tạo video `V1`, phiên upl
 | Processing attempt | `attempt_id`, `job_id`, `attempt_number`, `state`, `output_prefix`, `temp_location`, `started_at`, `finished_at`, `encoder_settings`, `validation_result`, `error` | Tách output từng lần chạy, lưu thông số và kết quả thực nghiệm |
 | Capacity | 5 waiting token có `holder_type`, `holder_id`; 1 execution slot có `job_id` và thông tin điều phối | Bảo vệ giới hạn tiếp nhận và thực thi; không chỉ đếm trạng thái khi không có khóa |
 
-`revision` là số phiên bản bản ghi để phát hiện cập nhật dựa trên dữ liệu cũ; `owner_token`/`operation_token` nhận diện quyền thực hiện hiện tại. Đây là các vai trò logic; cách triển khai bằng khóa hoặc cập nhật có điều kiện được chốt cùng schema.
+`revision` là số phiên bản bản ghi để phát hiện cập nhật dựa trên dữ liệu cũ; `owner_token`/`operation_token` nhận diện quyền thực hiện hiện tại. PostgreSQL/Knex lưu các trường này; hành vi lock/claim có điều kiện vẫn cần sửa theo review hiện tại.
 
-Metadata nhận từ client là khai báo, chưa phải thông tin media đã xác minh. Kích thước thực, thời lượng, codec và độ phân giải được ghi từ kiểm tra file. `file_identity` cần quy tắc đủ mạnh trước khi triển khai; chỉ tên/kích thước/thời gian sửa không chứng minh chắc chắn cùng file. ETag không mặc định là checksum nội dung.
+Metadata nhận từ client là khai báo, chưa phải thông tin media đã xác minh. Kích thước thực, thời lượng, codec và độ phân giải được ghi từ kiểm tra file. Chỉ tên/kích thước/thời gian sửa không chứng minh chắc chắn cùng file. ETag không mặc định là checksum nội dung.
 
-## 3. Quan hệ và quy tắc không được vi phạm
+## 3. Mặc định upload và admission
+
+Đây là mặc định triển khai, chưa phải kết quả benchmark. Giữ thống nhất với [hợp đồng API](api-contract.vi.md); nếu bằng chứng thực tế buộc thay đổi, ghi rõ lý do và giới hạn mới.
+
+| Nội dung | Quy tắc hiện tại |
+|---|---|
+| Giới hạn file | Tối đa 500.000.000 byte cho kích thước khai báo và file ghép thực tế; thời lượng tối đa 300 giây. Server tự tính số part và kiểm tra tổng byte thực. |
+| Multipart | Kích thước part ban đầu 16 MiB (16.777.216 byte). Kiểm tra kích thước part cuối/các part còn lại và từ chối số part không hợp lệ. |
+| Nhận diện file | Dùng SHA-256 toàn file. Browser tính incremental ngoài UI thread với bộ nhớ hữu hạn; lưu thuật toán/digest, tính và so lại sau khi người dùng chọn lại file. Sau khi ghép, server stream để tính digest trước khi xử lý media. Sai digest là lỗi kết thúc. |
+| Hoạt động upload | Heartbeat khoảng 30 giây khi đang upload; receipt đã xác nhận có thể cập nhật hoạt động, thao tác đọc thì không. Hết hạn sau 24 giờ không hoạt động; không hồi sinh session đã hết hạn. |
+| URL part | Thời hạn ban đầu 5 phút và không vượt quyền upload còn lại của session. Đối soát request đang bay và trạng thái storage quanh complete/expire. |
+| Quyền complete | Ghi ý định CREATING/COMPLETING bền vững trước side effect storage. Lấy quyền complete có điều kiện trước bước xác minh part cuối mang tính quyết định. Lease ban đầu 120 giây, gia hạn khoảng 20 giây với timeout storage hữu hạn. Đối soát trước khi gọi lại thao tác complete/abort còn mơ hồ. |
+| Admission | Năm reservation bền vững bao gồm upload đang diễn ra và job chờ. Chuyển session → job → một execution slot trong transaction; không dùng cách đếm rồi chèn khi chưa khóa. Chỉ nhận upload khi đĩa còn tối thiểu 10 GiB trống và output có giới hạn; ghi lại số đo thực tế. |
+
+## 4. Quan hệ và quy tắc không được vi phạm
 
 - Trong MVP, một video có một phiên upload; hết hạn muốn gửi lại thì tạo video/phiên mới. Chưa làm thay nguồn cho video đã có.
 - Một cặp `(video_id, processing_version)` có tối đa một job logic; gọi lại complete không tạo job khác.
@@ -37,7 +51,18 @@ Metadata nhận từ client là khai báo, chưa phải thông tin media đã x�
 - Byte video không nằm trong các bản ghi metadata; chỉ lưu vị trí file. Nếu có checksum, ghi rõ thuật toán và giá trị.
 - Chưa xóa metadata cần đối soát khi dữ liệu storage hoặc cleanup vẫn chưa được xử lý xong.
 
-## 4. Bảng chuyển trạng thái
+### Mặc định xử lý, công bố và cleanup
+
+- Chỉ chạy một transcoding runner. Mỗi job có tối đa 3 execution attempt tính cả lần đầu. Dùng thời gian database; lease ban đầu 30 giây, heartbeat khoảng 5 giây. Poll/reconcile khoảng 5 giây và backoff khi lỗi. Retry sau 5 giây rồi 20 giây; job ở `RETRY_WAIT` giữ execution slot.
+- Media sai/corrupt/không hỗ trợ, lệch kích thước khai báo với kích thước thực hoặc sai digest nhận diện file là lỗi kết thúc. Lỗi mạng/process tạm thời có thể retry trong giới hạn. Lỗi cấu hình encoder xác định là kết thúc đến khi sửa; lỗi storage/database không được dẫn tới vòng retry ngầm.
+- Chuẩn hóa rotation trước khi kiểm tra kích thước hiển thị. Với cả nguồn ngang và dọc, cạnh dài tối đa 1920 pixel, cạnh ngắn tối đa 1080 pixel (bao gồm 1080×1920), không upscale. Nguồn có cạnh ngắn ≥720 tạo 360p và 720p; cạnh ngắn từ 360 đến dưới 720 chỉ tạo 360p; dưới 360 tạo một profile cùng kích thước nguồn phù hợp kích thước chẵn, không upscale. Đặt tên profile portrait theo cạnh ngắn. Chấp nhận video không audio hoặc một track AAC; báo lỗi rõ với HDR/high-bit-depth không hỗ trợ hoặc track bất ngờ. Chốt điều kiện probe và profile với fixture trước khi làm media.
+- Tạo fixture cho landscape 1080p có AAC, silent 1080p, portrait, 480p, dưới 360p, codec/track không hỗ trợ, file corrupt và metadata vượt kích thước/thời lượng. Dùng lệnh encoder đã pin để tạo fixture ngắn xác định hoặc ghi nguồn media đã cấp phép; không commit binary lớn.
+- Chạy FFmpeg thành child process bất đồng bộ, truyền argument array và không qua shell. Timeout ban đầu 20 phút; giới hạn log stderr giữ lại ở phần cuối 64 KiB. Khi dừng container/process group phải thu hồi và đợi process con. Nếu mất quyền sở hữu mà chưa xác minh process cũ dừng thì fail closed, không khởi chạy lượt thay thế.
+- Mỗi attempt ghi vào output prefix riêng. `READY` yêu cầu probe/decode thành công, đủ playlist HLS VOD, mọi segment được tham chiếu đều tồn tại và không rỗng, duration/codec/profile nhất quán và audio đúng dự kiến. Lưu danh sách resource tương đối được phép; commit job thành công, attempt công bố và video `READY` một cách nguyên tử.
+- Mặc định ban đầu H.264/AAC, HLS MPEG-TS VOD, keyframe/segment khoảng 4 giây. Mục tiêu khởi đầu bitrate video khoảng 800 kbps ở 360p, 2,5 Mbps ở 720p và AAC khoảng 128 kbps nếu có audio; giới hạn maxrate/buffer và CPU preset/thread. Đây là giá trị khởi đầu, không phải số đo hiệu năng. Ghi phiên bản/cấu hình encoder và chỉ tinh chỉnh dựa trên bằng chứng.
+- Ban đầu cleanup chạy bằng CLI thủ công. Giữ source trong các lần retry và giữ output đã công bố. Output attempt bỏ dở/thất bại chỉ đủ điều kiện dọn sau thời gian chờ ban đầu 1 giờ, khi không hoạt động và chưa công bố; source của video FAILED giữ ban đầu 24 giờ. Source của video READY chỉ dọn thủ công sau kiểm tra. Xác minh quyền sở hữu và tham chiếu trước khi xóa; giữ metadata phục hồi đến khi cleanup hoàn tất.
+
+## 5. Bảng chuyển trạng thái
 
 ### Video — thông tin người dùng quan tâm
 
@@ -80,18 +105,18 @@ Client heartbeat/part report chỉ gia hạn khi phiên còn UPLOADING và chưa
 | RUNNING | FAILED | Lỗi không retry hoặc hết lượt; đóng attempt và giải phóng execution slot |
 | RETRY_WAIT | FAILED | Recovery xác nhận không thể tiếp tục, ghi lý do và giải phóng slot |
 
-Attempt có trạng thái tối thiểu RUNNING, STAGED (output đã ghi/kiểm tra, chưa công bố), PUBLISHED, FAILED, ABANDONED. Attempt PUBLISHED chỉ được tạo cùng transaction công bố video. Chuyển quyền sở hữu không cho phép worker cũ tiếp tục stage/publish bằng token cũ.
+Attempt vật lý có trạng thái `RUNNING`, `RETRY_WAIT`, `SUCCEEDED`, `FAILED`, `ABANDONED`. Publication được biểu diễn bằng `videos.published_attempt_id` trỏ tới attempt thành công, commit cùng video `READY`; không phải một attempt state riêng. Chuyển quyền sở hữu không cho phép worker cũ đổi state hoặc publish.
 
 Khi retry do hết lease, không coi lease là bằng chứng process cũ đã chết; quản lý process/container và subprocess trong môi trường local là điều kiện bắt buộc trước khi chạy thay thế. Không giải phóng execution slot cho job khác trong RETRY_WAIT.
 
-## 5. Những thay đổi phải đi cùng nhau
+## 6. Những thay đổi phải đi cùng nhau
 
 | Thao tác | Thay đổi điều phối cần nguyên tử | Công việc storage bên ngoài |
 |---|---|---|
 | Tạo phiên | Nhận waiting token + video/phiên + request key | Khởi tạo multipart sau khi ghi ý định; recovery xử lý khoảng hở |
 | Hoàn tất | Phiên COMPLETED + video QUEUED + job duy nhất + chuyển holder của token | Xác minh object trước commit; không giữ transaction trong khi gọi storage |
 | Bắt đầu job | Chuyển waiting token sang execution slot + job RUNNING + attempt mới + owner | Tải nguồn, kiểm tra và chuyển mã sau commit |
-| Thành công | Job SUCCEEDED + attempt PUBLISHED + video READY/con trỏ output + giải phóng slot | Ghi và kiểm tra toàn bộ output trước commit |
+| Thành công | Job SUCCEEDED + attempt thành công + video READY/con trỏ output + giải phóng slot | Ghi và kiểm tra toàn bộ output trước commit |
 | Retry | Kết thúc/vô hiệu hóa attempt cũ + job RETRY_WAIT/lịch + giữ slot | Dừng subprocess cũ; dọn attempt sau khi không còn hoạt động |
 | Thất bại kết thúc | Job/video FAILED + kết thúc attempt + giải phóng slot | Giữ/dọn source và output theo trạng thái, không xóa trước khi hết khả năng retry |
 
@@ -99,7 +124,7 @@ Một request có thể bị xử lý xong nhưng mất phản hồi. `create_re
 
 Cleanup cần bản ghi hoặc trường tiến độ riêng và quyền sở hữu có điều kiện; việc xóa file không thể cùng transaction với database. Cách lưu vật lý còn mở. Xác nhận attempt không còn hoạt động và không được publication tham chiếu trước khi dọn; khóa/đánh dấu quyền dọn phải ngăn publish chạy đồng thời.
 
-## 6. Điều cần kiểm chứng trước khi triển khai đầy đủ
+## 7. Điều cần kiểm chứng trước khi triển khai đầy đủ
 
 - Replay create/complete không tạo thêm phiên/job logic khi cùng request key.
 - Complete và expire đồng thời chỉ một bên nhận quyền; recovery xử lý được khi process chết giữa hai hệ thống.
@@ -108,4 +133,4 @@ Cleanup cần bản ghi hoặc trường tiến độ riêng và quyền sở h�
 - RETRY_WAIT giữ slot, không rò reservation khi restart/thất bại/hết hạn.
 - Không có READY trỏ vào file thiếu, attempt bị dọn hoặc output của lần chạy cũ.
 
-Giá trị thời gian heartbeat/lease/backoff, quy tắc nhận diện file và schema vật lý còn phải chốt cùng công nghệ và thử nghiệm. Bước tiếp theo là hợp đồng API: browser gọi những thao tác nào, nhận trạng thái/lỗi gì và gọi lại thế nào sau gián đoạn.
+HTTP route và các transition vòng đời sau chưa triển khai. Các giá trị thời gian/xử lý trên là mặc định ban đầu, chờ kiểm chứng tích hợp và media thật.

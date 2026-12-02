@@ -1,7 +1,7 @@
-# M0 Environment Experiment
+# Local runtime and storage compatibility experiment
 
 **Date:** 2026-12-01 (Asia/Bangkok); runtime follow-up 2026-12-02  
-**Status:** M0 complete: scaffold, PostgreSQL/API readiness and the recorded Chrome storage gates passed. See the Chrome run and acceptance sections below.
+**Status:** Local scaffold, PostgreSQL/API readiness and the Chrome storage checks in this report passed. See the detailed run and acceptance sections below. This does not establish browser resume after reload, application upload routes or measured resource limits.
 **Scope:** Build the four-service local scaffold and prepare a reproducible browser multipart spike. No application behavior beyond health endpoints was added.
 
 ## Environment observations
@@ -29,7 +29,7 @@ The initial Docker and WSL failures did not prove the daemon was stopped. Docker
 
 Version source checks: [Node.js release status](https://nodejs.org/en/about/previous-releases), [official PostgreSQL image tags](https://hub.docker.com/_/postgres/tags?name=18.6), [SeaweedFS 4.55 release](https://github.com/seaweedfs/seaweedfs/releases/tag/4.55), [Express npm package](https://www.npmjs.com/package/express), [Vite npm package](https://www.npmjs.com/package/vite), [TypeScript npm package](https://www.npmjs.com/package/typescript), [AWS SDK S3 client](https://www.npmjs.com/package/%40aws-sdk/client-s3).
 
-These are selected pins, not proof that container images were pulled or that services interoperate. The API and worker use the same Node image; each is a separate Compose process. The worker is a placeholder until M3.
+These are selected pins, not proof that container images were pulled or that services interoperate. The API and worker use the same Node image; each is a separate Compose process. The worker remains a placeholder; durable job processing is not implemented.
 
 ## Commands and results
 
@@ -76,9 +76,9 @@ These are selected pins, not proof that container images were pulled or that ser
 
 The `expectRejected` helper now parses the S3 XML error body and verifies the scenario-specific status/code/message. A generic non-2xx response cannot pass either negative check.
 
-## M0 acceptance
+## Acceptance results
 
-Build, typecheck, lint, Compose configuration, API liveness/readiness, real PostgreSQL readiness, multipart/CORS/ETag, byte integrity, tampered/expired URL rejection, and object persistence after SeaweedFS restart all passed. M0 is complete. Container resource measurement on the target 16 GB machine remains a later capacity check, not a blocker for the M0 environment gate.
+Build, typecheck, lint, Compose configuration, API liveness/readiness, real PostgreSQL readiness, multipart/CORS/ETag, byte integrity, tampered/expired URL rejection, and object persistence after SeaweedFS restart all passed. The local environment and storage checks are accepted. Container resource measurement on the target 16 GB machine remains a later capacity check.
 
 ## Review follow-up (2026-12-02, Asia/Bangkok)
 
@@ -86,7 +86,7 @@ Reviewer reran `npm run build`, `npm run typecheck` and `npm run lint`: all pass
 
 The reviewer inspected the current browser spike: negative tests now require the expected HTTP status and parsed S3 signature/expiry error, rather than any non-2xx response. Storage inspection showed both data and `filerldb2` under the mounted `/data` directory. This read-only inspection is not a new container recreation/persistence test.
 
-Browser multipart, integrity, negative-URL, restart and cleanup results are the recorded Chrome run above, not an independent browser rerun in this review. No blocking M0 issue was found. This acceptance does not claim M1/M2 correctness, real application resume, durable worker recovery, or a production-ready upload service; those have separate gates.
+Browser multipart, integrity, negative-URL, restart and cleanup results are the recorded Chrome run above, not an independent browser rerun in this review. No blocking environment issue was found. This acceptance does not establish database admission correctness, real application resume, durable worker recovery, or a production-ready upload service; those require separate verification.
 
 ## Learner note
 

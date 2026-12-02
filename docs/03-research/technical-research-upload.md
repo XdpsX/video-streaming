@@ -2,7 +2,7 @@
 
 **Documentation checked:** 2026-12-01.
 
-**Status:** Direct upload with S3-style multipart and SeaweedFS for the local compatibility spike are agreed. SeaweedFS `4.55` is now pinned in the M0 Compose file, but adoption as primary storage remains conditional on runtime verification; no storage behavior is yet validated.
+**Status:** This research records the candidate comparison and upload model. A local SeaweedFS `4.55` configuration has since passed the recorded Chrome multipart, ETag/CORS, byte-integrity, tampered/expired URL and restart-persistence checks. Browser resume after reload, abort/recovery, and resource behavior remain unverified; see the [experiment record](../05-implementation/experiments/local-runtime-and-storage.md).
 
 Related: [FR-01, FR-02 and upload policies](../01-context/requirements-and-constraints.md). [Vietnamese version](technical-research-upload.vi.md).
 
@@ -23,18 +23,18 @@ Presigned URLs allow client uploads without distributing the backend's AWS crede
 
 Sources: [LocalStack pricing](https://www.localstack.cloud/pricing), [LocalStack token](https://docs.localstack.cloud/aws/getting-started/auth-token/), [LocalStack plan matrix](https://docs.localstack.cloud/aws/licensing/), [SeaweedFS README](https://github.com/seaweedfs/seaweedfs), [SeaweedFS APIs](https://github.com/seaweedfs/seaweedfs/wiki/Amazon-S3-API), [S3Mock limitations](https://github.com/adobe/S3Mock#important-limitations), [Moto server](https://docs.getmoto.org/en/latest/docs/server_mode.html), [Moto APIs](https://docs.getmoto.org/en/latest/docs/services/s3.html).
 
-**Recommendation:** first validate single-node SeaweedFS with a local volume. Cluster deployment and storage internals are outside the MVP. Select it only after the required behavior works; an API checklist does not establish resource usage or compatibility.
+**Recommendation:** use single-node SeaweedFS with a local volume for this local project, based on the recorded compatibility checks. Cluster deployment and storage internals are outside the MVP. The recorded checks do not establish browser resume, abort/recovery, resource usage or full S3 compatibility.
 
 ## 3. Proposed application flow for review
 
-This is a design draft, not an approved API contract or state machine.
+This early research flow is background; the current [API contract](../02-design/api-contract.md) and [data/state design](../02-design/data-and-states.md) are authoritative for intended application semantics.
 
 1. The client requests a session; the backend checks declared size and admission capacity, creates an application session ID and a storage multipart upload ID.
 2. The backend signs URLs for permitted session parts. The client sends part bytes only to storage.
 3. The backend persists session information; the client retains the session ID for rediscovery after reload. Track confirmed part numbers and ETags, reconciling with storage as needed. Do not assume ETags are content checksums.
 4. After interruption, the client rediscovers the session and confirmed parts through the backend, then sends missing parts. The MVP may ask the user to reselect the same file after reload; settle this UX before implementation and verify file identity beyond its name.
 5. The client requests completion; the backend validates the part list and calls CompleteMultipartUpload itself. The API requires corresponding part numbers and ETags. [CompleteMultipartUpload documentation](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CompleteMultipartUpload.html).
-6. The backend verifies the completed object, validates actual media before transcoding and records durable work. The database-to-job handoff will be addressed in processing research.
+6. The backend verifies the completed object, validates actual media before transcoding and records durable work in PostgreSQL. The transaction and recovery rules are in the [data/state design](../02-design/data-and-states.md); implementation findings remain open.
 7. If storage completes before the backend records success, recovery must check the object before repeating completion or creating work; a client callback is not the only evidence.
 8. Apply the agreed 24-hour inactivity expiration and manual cleanup. Explain how direct-upload activity reaches the backend and prevent races among completion, resume and cleanup.
 
@@ -57,6 +57,5 @@ Pin the version/image digest when executing and retain results. The signed stora
 
 ## 5. Current evidence and next steps
 
-- Official documentation has been reviewed; none of the section 4 experiments has run.
-- Docker CLI is installed, but reading the server version was denied access to the Docker API. This does not establish whether Docker is running; no settings were changed or containers started.
-- SeaweedFS is approved for local evaluation, not yet demonstrated to meet the storage requirements. Continue [durable-job research](technical-research-jobs.md) and ABR pipeline research, then decide the architecture across all three areas.
+- The section 4 matrix remains the broader verification plan. Recorded browser results are in the [storage experiment report](../05-implementation/experiments/local-runtime-and-storage.md); tests not run there remain incomplete.
+- The current architecture and next gate are in [system design](../02-design/system-design.md) and [progress](../05-implementation/progress.md). PostgreSQL admission review must be resolved before upload routes.

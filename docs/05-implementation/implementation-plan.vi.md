@@ -1,32 +1,32 @@
-# Kế hoạch để Luna triển khai
+# Kế hoạch triển khai
 
-**Trạng thái:** M0 và M1 đã được nghiệm thu ngày 2026-12-02. M0 đạt PostgreSQL/API readiness và các kiểm chứng Chrome với SeaweedFS (multipart, CORS/ETag, toàn vẹn dữ liệu, chữ ký/hết hạn và dữ liệu sau restart). M1 đạt migration PostgreSQL mới, replay/conflict, đồng thời giới hạn năm token và một execution slot. Có thể bắt đầu M2.
+**Trạng thái:** M0 đã được nghiệm thu. Review độc lập ngày 2026-12-02 tái hiện việc nhận job không có reservation và rollback migration bị lỗi dù cả ba test hiện có đều pass. Cần sửa database admission và kiểm chứng hồi quy trước khi làm upload. Xem [bằng chứng review](experiments/database-admission-review.md). Các finding design review về admission, identity, completion/recovery, publication và process supervision đã được chuyển vào docs thiết kế hiện hành.
 
-[Plan tiếng Anh chi tiết](implementation-plan.md) · [Bàn giao và mặc định triển khai](luna-handoff.md) · [Tiến độ/bằng chứng](progress.md) · [Diagram](../02-design/diagrams.md).
+[Plan tiếng Anh](implementation-plan.md) · [Bàn giao hiện tại](implementation-handoff.md) · [Tiến độ/bằng chứng](progress.md) · [Diagram](../02-design/diagrams.md).
 
 ## 1. Cách làm
 
-Luna triển khai từng mốc nhỏ bằng Node.js + TypeScript + Express. Agent điều phối/reviewer kiểm tra kết quả và tính đúng; bạn học qua bản chạy thử và giải thích. Không giao cả project trong một yêu cầu lớn rồi chờ đến cuối mới kiểm tra.
+Dùng API Node.js + TypeScript + Express và worker TypeScript là process riêng trong cùng repository; PostgreSQL lưu job; media xử lý bằng FFmpeg/ffprobe. Frontend thống nhất dùng React + TypeScript + Vite, build thành static assets do Express phục vụ; Vite dev server chỉ dùng khi phát triển. API điều phối HTTP; worker đọc job bền vững, điều khiển process media và phục hồi công việc. Hai process vẫn dùng chung tài nguyên máy, có thể chia sẻ module và image. Thực hiện tuần tự theo từng mốc có bằng chứng. Xem [thiết kế hệ thống](../02-design/system-design.vi.md), [lựa chọn công nghệ](../04-decisions/technology-selection.vi.md) và [quy trình dự án](../../AGENTS.md#ai-assisted-sdlc-durable-workflow-for-every-session).
 
 Tối đa hai tuần, làm hằng ngày; chưa biết số giờ mỗi ngày. Phân bổ bên dưới là mục tiêu sắp xếp, không phải cam kết đã đo. Ngày 1 là ngày bắt đầu triển khai, chưa gắn ngày lịch.
 
 ## 2. Các mốc
 
-| Mốc | Thời gian dự kiến | Luna làm gì | Khi nào được coi là đạt? |
+| Mốc | Thời gian dự kiến | Công việc | Khi nào được coi là đạt? |
 |---|---|---|---|
 | M0 — Môi trường | Ngày 1 | Tạo project TS/Express, Compose, cấu hình phiên bản và kiểm chứng storage | Build/typecheck được; API/DB chạy thật; multipart/presigned/CORS/ETag và restart storage được thử trên Chrome |
-| M1 — Sổ theo dõi | Ngày 2 | Schema/migration, service tạo phiên/chống trùng/giữ chỗ và nhận slot được test trực tiếp; route HTTP làm ở M2 | Gọi service đồng thời không vượt 5 chỗ chờ/1 slot; cùng mã yêu cầu không tạo thêm phiên; migration chạy từ database mới |
-| M2 — Upload | Ngày 3–4 | API và giao diện upload nhỏ, resume, nhận diện file, heartbeat, hoàn tất/đối soát | Ngắt/reload rồi chọn lại file vẫn tiếp tục phần thiếu; file tải lại đúng nguồn; mất phản hồi complete không tạo job trùng |
+| M1 — Admission database | Ngày 2 | Sửa và kiểm chứng migration PostgreSQL, admission, quyền reservation và claim execution slot | Up/rollback/up thành công trong schema cô lập; từ chối job không có reservation theo cách atomic; admission/claim đồng thời không vượt 5 reservation chờ/1 execution slot. Phải sửa và có bằng chứng hồi quy cho finding hiện tại trước khi tiếp tục |
+| M2 — Upload | Ngày 3–4 | Upload API và giao diện browser tối giản bằng React + TypeScript; lưu request key, receipt part, nhận diện file incremental, heartbeat, complete bền vững/đối soát | Upload ít nhất 3 part đúng byte; ngắt/reload/chọn lại cùng file vẫn tiếp tục phần thiếu; file khác bị từ chối; mất phản hồi complete/restart vẫn chỉ một video/job; không báo content hợp lệ sớm |
 | M3 — Người xử lý | Ngày 5 | Worker nhận việc, kiểm tra file, heartbeat, retry và quản lý process | Job còn sau restart; file không hợp lệ không chuyển mã/retry; tối đa 3 lần; chưa công bố kết quả giả |
 | M4 — Video xem được | Ngày 6–7 | Tạo output riêng từng lần chạy, kiểm tra đủ, đường xem có kiểm soát; bắt đầu một bản rồi bổ sung hai bản | Phát/tua được; chưa READY không xem được; clip 1080p có hai mức, nguồn thấp không upscale |
-| M5 — Playback ABR | Ngày 8 | hls.js, trạng thái/lỗi và số đo playback | Chrome tự đổi chất lượng khi mạng thay đổi, có bằng chứng segment/buffering, không chỉ nút 360p/720p |
+| M5 — Playback ABR | Ngày 8 | UI React cho trạng thái/player với hls.js, fixture silent/AAC và số đo playback | Chrome tự đổi chất lượng khi mạng thay đổi, có bằng chứng segment/buffering, không chỉ nút 360p/720p |
 | M6 — Thử sự cố | Ngày 9–11 | Kill/restart worker, trùng job, race complete/expire/cleanup, đĩa và dọn dữ liệu | Không mất việc đã nhận, không worker cũ ghi đè, không FFmpeg chạy chồng, không xóa dữ liệu đang dùng |
 | M7 — Nghiệm thu | Ngày 12–14 | Chạy từ đầu, đo tài nguyên và 1–3 người xem, viết hướng dẫn/thực nghiệm | Mỗi yêu cầu có bằng chứng; phần chưa chạy phải ghi chưa đạt; docs/diagram khớp code |
 
 ## 3. Những điểm dừng để kiểm tra
 
 - Docker từng bị từ chối truy cập API: kiểm tra quyền hợp lệ trước, không kết luận là Docker chưa chạy.
-- Storage là rủi ro đầu tiên. Dành mốc đầu kiểm chứng; nếu không đạt sau cấu hình/phiên bản và một lần sửa có căn cứ, ghi lỗi và phương án thay thế qua ADR. Không tự đổi thành upload nguyên file qua backend hoặc giả lập bỏ qua kiểm tra URL ký sẵn rồi báo đạt.
+- M0 đã kiểm chứng multipart ba phần trên Chrome, ETag/CORS, tính toàn vẹn byte/SHA-256, từ chối URL sửa/hết hạn và dữ liệu còn sau restart SeaweedFS. Xem [bằng chứng M0](experiments/local-runtime-and-storage.md); các kết quả này không chứng minh resume toàn phiên hoặc resource budget.
 - Có thể làm schema/tài liệu độc lập khi runtime bị chặn, nhưng các mốc phụ thuộc vẫn phải ghi bị chặn.
 - Giữa tuần thứ hai đánh giá lại theo kết quả. Bỏ phần tùy chọn và abstraction thừa trước; không âm thầm bỏ resume, ABR, recovery hay cleanup.
 - Cache/CDN, codec thứ hai, đăng nhập và UI phức tạp là phần mở rộng. Một rendition chỉ là bước phát triển, không thay nghiệm thu hai chất lượng.
@@ -39,3 +39,7 @@ Tối đa hai tuần, làm hằng ngày; chưa biết số giờ mỗi ngày. Ph
 4. Cập nhật tiến độ, thiết kế, nhật ký lựa chọn và diagram liên quan.
 
 Bạn không cần review mọi dòng code. Những câu hỏi học tập đi theo mốc sẽ là: “Mất mạng thì tìm lại phần thiếu ở đâu?”, “Worker chết thì ai biết cần làm lại?”, “Vì sao chưa đủ file thì chưa được xem?”
+
+## 5. Khi kết thúc project
+
+Sau nghiệm thu cuối, thu gọn hoặc retire plan/handoff khi chúng hết vai trò điều phối. Giữ một learner walkthrough mô tả kiến trúc thật, API, runbook, link kiểm chứng và giới hạn đã biết. Không viết tổng kết hoàn thành trước khi đủ việc và bằng chứng.

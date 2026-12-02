@@ -2,7 +2,7 @@
 
 **Ngày đối chiếu tài liệu:** 01/12/2026.
 
-**Trạng thái:** Đã thống nhất direct upload + multipart theo API S3 và chọn SeaweedFS cho bước kiểm chứng storage local. Đã pin SeaweedFS `4.55` trong Compose M0, nhưng việc dùng làm storage chính vẫn phụ thuộc kiểm chứng runtime; hiện chưa xác nhận hành vi storage nào.
+**Trạng thái:** Tài liệu này lưu phân tích ứng viên và mô hình upload. Cấu hình SeaweedFS `4.55` local sau đó đã đạt các kiểm tra Chrome được ghi nhận về multipart, ETag/CORS, tính toàn vẹn byte, URL bị sửa/hết hạn và persistence sau restart. Resume browser sau reload, abort/recovery và tài nguyên vẫn chưa kiểm chứng; xem [báo cáo thực nghiệm](../05-implementation/experiments/local-runtime-and-storage.md).
 
 Yêu cầu liên quan: [FR-01, FR-02 và chính sách upload](../01-context/requirements-and-constraints.vi.md). [Bản tiếng Anh](technical-research-upload.md).
 
@@ -23,18 +23,18 @@ Presigned URL cho phép client upload mà không nhận bộ thông tin xác th�
 
 Nguồn: [giá LocalStack](https://www.localstack.cloud/pricing), [token LocalStack](https://docs.localstack.cloud/aws/getting-started/auth-token/), [bảng tính năng LocalStack](https://docs.localstack.cloud/aws/licensing/), [README SeaweedFS](https://github.com/seaweedfs/seaweedfs), [API SeaweedFS](https://github.com/seaweedfs/seaweedfs/wiki/Amazon-S3-API), [giới hạn S3Mock](https://github.com/adobe/S3Mock#important-limitations), [server Moto](https://docs.getmoto.org/en/latest/docs/server_mode.html), [API Moto](https://docs.getmoto.org/en/latest/docs/services/s3.html).
 
-**Đề xuất kỹ thuật:** kiểm chứng SeaweedFS một node với volume local trước. Không xây cluster hoặc nghiên cứu sâu nội bộ storage trong MVP. Chỉ chốt sau khi các hành vi cần thiết chạy được; chưa suy ra mức CPU/RAM hoặc độ tương thích từ bảng API.
+**Đề xuất kỹ thuật:** dùng SeaweedFS một node với volume local cho project local theo các bài kiểm tra tương thích đã ghi lại. Không xây cluster hoặc nghiên cứu sâu nội bộ storage trong MVP. Các bài đã chạy chưa chứng minh browser resume, abort/recovery, tài nguyên hay tương thích toàn bộ S3.
 
 ## 3. Luồng ứng dụng đề xuất để review
 
-Đây là thiết kế nháp, chưa phải API contract hoặc state machine đã chốt.
+Luồng nghiên cứu ban đầu này là bối cảnh; [hợp đồng API](../02-design/api-contract.vi.md) và [thiết kế data/state](../02-design/data-and-states.vi.md) hiện là nguồn chuẩn cho semantics ứng dụng dự kiến.
 
 1. Client yêu cầu tạo phiên; backend kiểm tra kích thước khai báo và giới hạn tiếp nhận, tạo ID phiên ứng dụng và multipart upload ID của storage.
 2. Backend cấp URL ký sẵn cho các part được phép của phiên. Client chỉ gửi dữ liệu part đến storage.
 3. Backend lưu thông tin phiên bền vững; client giữ ID phiên để tìm lại sau reload. Theo dõi part number và ETag được xác nhận, đối soát với storage khi cần. Không mặc định ETag là checksum nội dung.
-4. Sau gián đoạn, client tìm lại phiên và xác định phần đã hoàn tất qua backend, rồi gửi phần còn thiếu. MVP có thể yêu cầu người dùng chọn lại cùng file sau reload; cần làm rõ UX này trước khi triển khai và kiểm tra đúng file, không chỉ dựa vào tên.
+4. Sau gián đoạn, client tìm lại phiên và xác định phần đã hoàn tất qua backend, rồi gửi phần còn thiếu. Sau reload, người dùng chọn lại file nếu cần; xác minh cùng file bằng SHA-256 toàn file incremental, không chỉ dựa vào tên/kích thước.
 5. Client yêu cầu hoàn tất; backend xác minh danh sách part và tự gọi CompleteMultipartUpload. API này cần danh sách part number và ETag tương ứng. [Tài liệu CompleteMultipartUpload](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CompleteMultipartUpload.html).
-6. Backend kiểm tra object đã hoàn tất, xác nhận media thực tế trước khi chuyển mã và ghi nhận công việc bền vững. Cách nối database với job sẽ được quyết định trong nghiên cứu processing.
+6. Backend kiểm tra object đã hoàn tất, xác nhận media thực tế trước khi chuyển mã và ghi job bền vững trong PostgreSQL. Quy tắc transaction/phục hồi nằm trong [thiết kế data/state](../02-design/data-and-states.vi.md); implementation còn finding cần sửa.
 7. Nếu storage hoàn tất nhưng backend chưa cập nhật trạng thái, cơ chế phục hồi phải kiểm tra object trước khi thử hoàn tất hoặc tạo job lại; không coi client callback là bằng chứng duy nhất.
 8. Áp dụng hết hạn sau 24 giờ không hoạt động và lệnh cleanup đã chốt. Thiết kế phải giải thích cách backend nhận biết hoạt động upload trực tiếp và tránh tranh chấp giữa complete/resume/cleanup.
 
@@ -57,6 +57,5 @@ Cần pin phiên bản/image digest lúc thực hiện và lưu kết quả. Đ�
 
 ## 5. Kết quả hiện có và bước tiếp theo
 
-- Đã đối chiếu tài liệu chính thức; chưa chạy các bài kiểm chứng ở mục 4.
-- Môi trường hiện tìm thấy Docker CLI, nhưng lệnh đọc phiên bản server bị từ chối truy cập Docker API. Điều này chưa chứng minh Docker chưa chạy; chưa thay đổi cài đặt hoặc khởi động container.
-- Đã đồng ý chọn SeaweedFS để kiểm chứng local; chưa coi là đã đạt yêu cầu storage. Tiếp tục [nghiên cứu job bền vững](technical-research-jobs.vi.md) và pipeline ABR, rồi chốt kiến trúc sau khi xem xét cả ba phần.
+- Ma trận ở mục 4 vẫn là kế hoạch kiểm chứng rộng hơn. Kết quả browser đã ghi tại [báo cáo storage](../05-implementation/experiments/local-runtime-and-storage.md); các bài chưa chạy trong báo cáo vẫn chưa hoàn tất.
+- Kiến trúc hiện tại và gate tiếp theo nằm tại [thiết kế hệ thống](../02-design/system-design.vi.md) và [tiến độ](../05-implementation/progress.md). Cần xử lý review PostgreSQL admission trước khi làm upload route.

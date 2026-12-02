@@ -1,6 +1,6 @@
 # Nghiên cứu kỹ thuật — Chuẩn bị video và playback ABR
 
-**Ngày đối chiếu:** 01/12/2026. **Trạng thái:** phương án đề xuất để tổng hợp thiết kế; chưa chốt toàn bộ stack, chưa chạy kiểm chứng hoặc pin phiên bản.
+**Ngày đối chiếu:** 01/12/2026. **Trạng thái:** Phân tích nguồn đã góp phần chọn thiết kế hiện tại: FFmpeg/ffprobe, HLS VOD và hls.js. Chưa triển khai, thử hoặc pin phiên bản hành vi encode/playback.
 
 [Yêu cầu](../01-context/requirements-and-constraints.vi.md) · [Nhật ký lựa chọn và đánh đổi](../04-decisions/technical-decisions.vi.md) · [Bản tiếng Anh](technical-research-media.md).
 
@@ -55,4 +55,4 @@ Một job có thể dùng nhiều CPU thread dù chỉ có một job đang chạ
 
 Không hứa hết buffering ở mọi điều kiện: khi mạng chậm hơn cả rendition thấp nhất, player vẫn có thể phải chờ. Chuyển chất lượng có thể trễ vì dữ liệu đã tải trước. Hiển thị nút 360p/720p không phải bằng chứng ABR hoạt động.
 
-**Bằng chứng hiện tại:** mới đối chiếu tài liệu, chưa chạy chuyển mã hoặc playback. Bước tiếp theo là ghép upload, job và media thành thiết kế tổng thể: vai trò thành phần, dữ liệu/trạng thái, điểm lỗi và cách phục hồi. Ngôn ngữ backend và số DBMS vẫn chưa chốt.
+**Bằng chứng hiện tại:** nghiên cứu góp phần định hướng thiết kế đã chọn, nhưng chưa chạy thử chuyển mã hoặc playback. Baseline backend/frontend và database nằm trong [lựa chọn công nghệ](../04-decisions/technology-selection.vi.md). Fixture media, playback HLS/Chrome, ABR, seek và đo tài nguyên vẫn cần kiểm chứng; xem [tiến độ](../05-implementation/progress.md).

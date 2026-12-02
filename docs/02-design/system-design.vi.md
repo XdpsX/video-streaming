@@ -1,28 +1,32 @@
 # Thiết kế hệ thống — Bản tổng hợp ban đầu
 
-**Trạng thái:** thiết kế dự kiến, chưa triển khai hoặc kiểm chứng runtime. [Stack hiện tại](../04-decisions/technology-selection.vi.md) theo ADR-013; [kế hoạch](../05-implementation/implementation-plan.vi.md) và handoff xác định các mốc thực hiện tiếp theo.
+**Trạng thái:** Code hiện có endpoint Express liveness/readiness, worker scaffold và trang Vite tĩnh placeholder. Schema/service admission PostgreSQL đã có nhưng còn finding review chưa xử lý. Cấu hình SeaweedFS đã đạt các kiểm tra browser về multipart, chữ ký/hết hạn, CORS/ETag và dữ liệu sau restart. Các luồng người dùng còn lại dưới đây là thiết kế dự kiến. Xem [tiến độ](../05-implementation/progress.md), [bằng chứng storage](../05-implementation/experiments/local-runtime-and-storage.md) và [review database](../05-implementation/experiments/database-admission-review.md).
 
 [Yêu cầu](../01-context/requirements-and-constraints.vi.md) · [Nhật ký quyết định](../04-decisions/technical-decisions.vi.md) · [Bản tiếng Anh](system-design.md).
 
 ## 1. Các vai trò
 
-Xem [diagram kiến trúc và các luồng dùng chung](diagrams.md). Vai trò phục vụ media ban đầu nằm trong API, không phải service runtime thứ năm.
+Xem [diagram kiến trúc và các luồng dùng chung](diagrams.md). Theo thiết kế, phần phục vụ media nằm trong API, không phải service runtime thứ năm.
 
 | Vai trò | Hiểu đơn giản | Công nghệ hiện tại |
 |---|---|---|
-| Trang web | Chọn file, xem trạng thái, mở video | Baseline HTML/CSS, TypeScript/Vite và hls.js |
-| Backend API | Người quản lý: tiếp nhận, kiểm tra, điều phối và trả trạng thái | Node.js + TypeScript + Express theo lựa chọn người dùng |
-| Kho dữ liệu bền vững | Sổ thông tin video, phiên upload và công việc | Baseline PostgreSQL; chưa có nhu cầu cụ thể cho DBMS thứ hai |
-| Object storage | Kho chứa file nguồn và output | SeaweedFS được chọn để kiểm chứng |
-| Worker | Người thực hiện công việc tốn thời gian | Node.js/TypeScript process riêng, điều khiển FFmpeg/ffprobe |
-| Điểm phục vụ media | Trả playlist/segment cho người xem | Đường đọc stream qua API có kiểm tra publication; cần kiểm chứng |
+| Trang web | UI upload/resume, trạng thái và playback | Dự kiến React + TypeScript + Vite; hiện mới là trang tĩnh placeholder, chưa có dependency React hay luồng UI |
+| Backend API | Điều phối HTTP, kiểm tra, trạng thái và đọc media đã công bố | Node.js + TypeScript + Express; hiện chỉ có route liveness/readiness |
+| Kho dữ liệu bền vững | Thông tin video/session/job | Đã có PostgreSQL 18.6 và schema/service admission Knex; còn cần từ chối claim không có reservation và sửa migration rollback |
+| Object storage | Byte nguồn/output | SeaweedFS 4.55 đã đạt các kiểm tra browser được ghi lại; chưa có route upload ứng dụng |
+| Worker | Công việc chạy lâu | Process Node.js/TypeScript riêng mới là scaffold; chưa có claim job, FFmpeg/ffprobe hoặc phục hồi |
+| Điểm phục vụ media | Playlist/segment | Route API kiểm tra publication là thiết kế dự kiến; chưa triển khai/kiểm chứng |
 
-Sơ đồ là vai trò logic, không yêu cầu mỗi ô thành một service/container. Backend và worker có thể chung repository, module nghiệp vụ và image nhưng chạy bằng hai lệnh riêng. Đề xuất một backend có module rõ ràng, chưa tách upload/video/job thành các microservice độc lập.
+Đây là trách nhiệm logic, không phải yêu cầu thêm service. API và worker là hai process/entrypoint trong cùng repository; có thể dùng chung module và image nhưng chạy lệnh khác nhau. Chúng vẫn dùng chung CPU/RAM máy. Tách process giúp thử restart/recovery và ranh giới trách nhiệm, nhưng cần ownership bền vững và quản lý process con. Không tách upload/video/job thành microservice.
+
+### Ranh giới frontend dự kiến
+
+Dùng React component để hiển thị màn hình và trạng thái. Tách logic multipart/retry/resume vào module upload; tính nhận diện toàn file theo kiểu incremental trong browser Web Worker với bộ nhớ hữu hạn để không chặn UI thread. Module player sở hữu khởi tạo, event và cleanup của hls.js. Browser Web Worker này khác backend media worker và Node.js `worker_threads`. Đây là thiết kế dự kiến; `apps/web` hiện chỉ có trang Vite placeholder. Text trong `index.html` còn ghi tên milestone, cần thay khi dựng React shell.
 
 ## 2. Một video đi qua hệ thống
 
 1. **Tạo phiên:** API kiểm tra metadata khai báo và sức chứa, đặt chỗ bền vững, tạo video/phiên rồi khởi tạo multipart storage. Ghi các bước có thể phục hồi; database và storage không nằm trong một transaction.
-2. **Upload:** browser nhận URL tạm, gửi part trực tiếp. API lưu nhận diện phiên và part đã xác nhận; trạng thái storage được kiểm tra lại khi resume/complete. Trước triển khai cần chốt cách chọn lại đúng file sau reload.
+2. **Upload:** browser nhận URL tạm, gửi part trực tiếp. API lưu nhận diện phiên và part đã xác nhận; trạng thái storage được kiểm tra lại khi resume/complete. Sau reload, người dùng chọn lại file nếu cần và so sánh SHA-256 toàn file trước khi resume.
 3. **Theo dõi hoạt động:** browser báo tiến độ/heartbeat cho API; API chỉ gia hạn phiên còn hợp lệ. Khi resume/complete, kiểm tra part thực tế. Đây là thiết kế đề xuất để áp dụng hết hạn theo hoạt động dù byte không đi qua API.
 4. **Hoàn tất upload:** API chuyển phiên sang diện đang hoàn tất bằng cập nhật có điều kiện, tự gọi storage complete, xác minh object rồi ghi video đủ điều kiện kiểm tra và tạo một job duy nhất trong cùng transaction database. Callback lặp không tạo thêm job.
 5. **Xử lý:** worker nhận slot thực thi và job, kiểm tra media thực tế trước khi chuyển mã. Input không hợp lệ kết thúc FAILED; input hợp lệ được chuẩn bị thành các mức chất lượng và đóng gói.
@@ -34,9 +38,9 @@ Worker có thể thực hiện kiểm tra nội dung trong job bất đồng b�
 
 ## 3. Những dữ liệu cần giữ
 
-Xem [thiết kế dữ liệu và trạng thái](data-and-states.vi.md) để đọc trường dữ liệu, điều kiện chuyển trạng thái và các cập nhật cần nguyên tử. Đây vẫn là mô hình logic, chưa chọn DBMS.
+Xem [thiết kế dữ liệu và trạng thái](data-and-states.vi.md) để đọc trường dữ liệu, điều kiện chuyển trạng thái và các cập nhật cần nguyên tử. Migration PostgreSQL/Knex là baseline vật lý hiện tại; vì finding admission/claim và rollback chưa được giải quyết, chưa thể coi implementation này đã đúng.
 
-Đây là các nhóm dữ liệu logic, chưa phải schema hay cam kết dùng một DBMS cho tất cả.
+Đây là các trách nhiệm dữ liệu; chi tiết bảng/constraint vật lý nằm trong migration và data model.
 
 | Nhóm | Thông tin chính | Dùng khi nào |
 |---|---|---|
@@ -62,11 +66,11 @@ Video PROCESSING bao gồm giai đoạn kiểm tra nội dung và chờ thử l�
 
 ### Giữ giới hạn 5 job chờ và 1 job chạy
 
-**Đề xuất:** mỗi phiên upload đã tiếp nhận giữ trước một chỗ trong ngân sách chờ. Tổng số reservation chưa chuyển thành job chạy cộng job đang chờ không vượt 5. Khi worker bắt đầu job, nó chuyển sang slot thực thi duy nhất và giải phóng chỗ chờ. Phiên hết hạn/thất bại giải phóng reservation sau khi thu hồi đúng cách.
+**Thiết kế:** mỗi phiên upload đã tiếp nhận giữ trước một chỗ trong ngân sách chờ. Tổng số reservation chưa chuyển thành job chạy cộng job đang chờ không vượt 5. Khi worker bắt đầu job, nó chuyển sang slot thực thi duy nhất. Phiên hết hạn/thất bại chỉ nhả reservation qua transition có điều kiện. Implementation hiện còn lỗi: claim được job không reservation và migration rollback thất bại; xem [finding review](../05-implementation/experiments/database-admission-review.md).
 
 Nếu job đang chạy cần retry, nó giữ slot thực thi trong RETRY_WAIT đến lần thử tiếp theo hoặc kết thúc; không chen thêm vào 5 chỗ chờ đã đầy. Điều này bảo toàn giới hạn nhưng làm các job phía sau phải chờ khi có lỗi tạm thời. Retry hữu hạn và timeout sẽ giới hạn việc chiếm slot; giá trị thời gian cần kiểm chứng.
 
-Thao tác giữ/chuyển/giải phóng chỗ phải được bảo vệ bằng transaction/khóa hoặc cơ chế tương đương. Cách chỉ đọc số job rồi tạo phiên có thể vượt giới hạn khi request đồng thời. Chưa chốt schema và câu lệnh.
+Thao tác giữ/chuyển/giải phóng chỗ phải được bảo vệ bằng transaction/khóa hoặc cơ chế tương đương. Cách chỉ đọc số job rồi tạo phiên có thể vượt giới hạn khi request đồng thời. Đã có schema vật lý PostgreSQL/Knex; lỗi claim thiếu reservation và rollback đang chờ xử lý.
 
 ## 5. Các điểm lỗi và phục hồi
 
@@ -85,10 +89,11 @@ Thao tác giữ/chuyển/giải phóng chỗ phải được bảo vệ bằng t
 
 ## 6. Lựa chọn còn mở và bước tiếp theo
 
+- Sửa việc nhận job không có reservation và rollback migration trước khi triển khai upload.
 - Baseline hiện tại ở [lựa chọn công nghệ](../04-decisions/technology-selection.vi.md): backend/worker Node.js/TypeScript, Express cho API, PostgreSQL metadata/job; chưa cần DBMS thứ hai hoặc microservices theo yêu cầu hiện tại.
-- Kiểm chứng storage, công cụ media và browser với phiên bản cụ thể.
-- Chọn cách phục vụ media. Hướng kiểm chứng đầu tiên là một đường đọc có kiểm soát cho output đã công bố; nếu dùng bucket/prefix đọc trực tiếp phải có cơ chế ngăn truy cập output tạm. Chưa coi API giấu URL là cơ chế công bố đủ mạnh.
-- Hoàn thiện hợp đồng API/schema, media validation, thời gian heartbeat/lease/backoff, ngân sách tài nguyên và giới hạn đĩa khi tiếp nhận.
+- Các kiểm tra browser đã ghi nhận xác nhận multipart storage, CORS/ETag, từ chối chữ ký/hết hạn và dữ liệu còn sau restart. Resume sau reload và đo tài nguyên chưa kiểm chứng; media behavior chưa được thử.
+- Triển khai và kiểm chứng đường API streaming đã chọn cho output được công bố. Nếu bucket/prefix cho đọc trực tiếp thì cần cơ chế riêng để bảo vệ staging; chỉ giấu URL không đủ.
+- Hoàn tất OpenAPI trước khi triển khai từng route; thử các mặc định timing worker/media và giới hạn disk admission bằng fixture/tài nguyên thực.
 - Chốt số đo baseline rồi ngưỡng nghiệm thu; không tuyên bố thiết kế này đã đạt hiệu năng.
 
 Triển khai sau khi ghép lựa chọn tổng thể: luồng nhỏ upload → job → một output xem được; thêm resume, hai mức ABR, recovery và cleanup theo từng bước. Một output chỉ là mốc phát triển trung gian, không thay thế yêu cầu nghiệm thu ABR hai mức.

@@ -1,6 +1,6 @@
 # Technical Research — Media Preparation and ABR Playback
 
-**Documentation checked:** 2026-12-01. **Status:** proposal for design synthesis; no complete stack selection, runtime validation or version pins.
+**Documentation checked:** 2026-12-01. **Status:** This source analysis informed the current media design: FFmpeg/ffprobe, HLS VOD and hls.js. No encoding or playback behavior is implemented, tested or version-pinned yet.
 
 [Requirements](../01-context/requirements-and-constraints.md) · [Decisions and trade-offs](../04-decisions/technical-decisions.md) · [Vietnamese version](technical-research-media.vi.md).
 
@@ -55,4 +55,4 @@ One active job can still consume multiple CPU threads. Start with resource-limit
 
 Do not promise zero buffering under all conditions: bandwidth below the lowest rendition can still cause stalls. Prebuffered media can delay visible quality changes. Quality buttons alone do not demonstrate ABR.
 
-**Current evidence:** documentation research only; no encoding or playback experiments. Next synthesize upload, jobs and media into component/data/state/failure-recovery design. Backend language and DBMS count remain open.
+**Current evidence:** research informed the selected design, but no encoding or playback experiment has run. The backend/frontend baseline and database choice are recorded in [technology selection](../04-decisions/technology-selection.md). Media fixtures, HLS/Chrome playback, ABR, seeking and resource measurements remain future verification; see [progress](../05-implementation/progress.md).

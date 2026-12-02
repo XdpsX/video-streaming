@@ -2,7 +2,7 @@
 
 **Ngày đối chiếu tài liệu:** 01/12/2026.
 
-**Trạng thái:** Đề xuất PostgreSQL làm nơi lưu metadata và hàng đợi job cho MVP; chưa được chốt, chưa pin phiên bản hoặc kiểm chứng runtime. Các thiết kế bên dưới là phương án để review.
+**Trạng thái:** Tài liệu này lưu nghiên cứu thiết kế queue. PostgreSQL/Knex đã được chọn làm baseline; schema và service admission đã có. Test PostgreSQL ban đầu đã chạy nhưng review độc lập tìm ra hai lỗi correctness; worker execution, lease recovery và xử lý media chưa triển khai. Xem [bằng chứng database ban đầu](../05-implementation/experiments/database-admission.md) và [finding review](../05-implementation/experiments/database-admission-review.md).
 
 Liên quan: [FR-03, FR-06 đến FR-09](../01-context/requirements-and-constraints.vi.md), [luồng upload](technical-research-upload.vi.md). [Bản tiếng Anh](technical-research-jobs.md).
 
@@ -28,7 +28,7 @@ SQS tạm ẩn message đang được xử lý, cho phép gia hạn visibility t
 
 Nếu dùng broker riêng, transactional outbox là một phương án cho khoảng hở giữa cập nhật database và phát message; việc gửi lại vẫn cần idempotency. [Transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
 
-**Đề xuất:** dùng bảng job PostgreSQL cho MVP hai tuần, worker là process riêng. Đây vẫn là hàng đợi công việc, với state và cơ chế phục hồi do ứng dụng quản lý. Giữ RabbitMQ/SQS và outbox trong phần phân tích đánh đổi; chưa triển khai thêm broker. Đây là đánh giá theo phạm vi hiện tại, không phải kết quả benchmark.
+**Đề xuất:** dùng bảng job PostgreSQL cho MVP hai tuần, worker là process riêng. Đây vẫn là hàng đợi công việc, với state và cơ chế phục hồi do ứng dụng quản lý. Giữ RabbitMQ/SQS và outbox trong phần phân tích đánh đổi; chưa triển khai thêm broker. Đây là đánh giá theo phạm vi hiện tại, không phải kết quả benchmark. Tính đúng chưa được xác lập cho đến khi xử lý finding review hiện tại.
 
 ## 3. Luồng xử lý đề xuất
 
@@ -47,7 +47,7 @@ Nếu dùng broker riêng, transactional outbox là một phương án cho kho�
 - Lease hết hạn không chứng minh process cũ đã chết. Token sở hữu chặn công bố từ worker cũ nhưng không tự dừng CPU đang chạy. Khi restart hoặc thu hồi job phải quản lý tiến trình chuyển mã con, không khởi chạy thay thế khi tiến trình cũ còn chạy trong mô hình local đã chọn.
 - Đặt unique constraint cho job không bảo đảm tác động bên ngoài chỉ xảy ra một lần. Thực thi có thể lặp; output riêng cho từng attempt và cập nhật READY có điều kiện bảo vệ kết quả logic.
 - Transaction database giải quyết nhất quán giữa video và job trong database, không bao gồm object storage. Vẫn cần phục hồi trường hợp object đã upload hoặc output đã ghi nhưng database chưa cập nhật.
-- Cần phân biệt reservation cho upload đã nhận với job chờ thực tế để giữ giới hạn backlog khi nhiều upload hoàn tất. Đây là chi tiết thiết kế tiếp theo; không chỉ đếm số hàng rồi tạo job mà không khóa/đặt chỗ.
+- Cần phân biệt reservation cho upload đã nhận với job chờ thực tế để giữ giới hạn backlog khi nhiều upload hoàn tất. Thiết kế hiện tại dùng năm token bền vững, chuyển holder sang job/execution slot trong transaction; không chỉ đếm số hàng rồi tạo job mà không khóa/đặt chỗ. Implementation claim hiện còn lỗi thiếu reservation đã được tái hiện.
 
 Không cam kết FIFO tuyệt đối hoặc exactly-once execution. Kết quả mong muốn là công việc được thử lại có giới hạn và chỉ một bộ kết quả hợp lệ được công bố cho mỗi video/phiên bản xử lý.
 
@@ -65,4 +65,4 @@ Không cam kết FIFO tuyệt đối hoặc exactly-once execution. Kết quả 
 | Upload hoàn tất đồng thời lúc gần đầy | Không vượt giới hạn tiếp nhận/job chờ và không mất công việc đã nhận |
 | Cleanup cùng lúc worker hoạt động | Bảo toàn output đang dùng, output đã công bố và nguồn cần cho retry |
 
-**Bằng chứng hiện tại:** đối chiếu tài liệu và lập phương án; chưa tạo database, worker hoặc chạy các bài thử. Bước tiếp theo là nghiên cứu pipeline ABR, sau đó tổng hợp kiến trúc và chốt các lựa chọn còn mở.
+**Bằng chứng hiện tại:** nghiên cứu queue đã góp phần định hướng baseline PostgreSQL/Knex. Test admission trên PostgreSQL thật đã chạy, nhưng review tái hiện claim không hợp lệ và rollback migration thất bại. Chưa có worker claim loop, heartbeat lease, retry recovery hay xử lý transcoding. Gate tiếp theo là sửa finding database; xem [tiến độ](../05-implementation/progress.md).

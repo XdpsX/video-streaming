@@ -1,6 +1,6 @@
 # Data and State Design
 
-**Status:** the logical model now has a PostgreSQL/Knex physical baseline in `packages/db/migrations/001_initial_schema.mjs`. M1 validates creation idempotency, five durable waiting reservations, and one execution slot against PostgreSQL 18.6; HTTP routes and later lifecycle transitions remain unimplemented. See [M1 evidence](../05-implementation/experiments/m1-database.md).
+**Status:** A PostgreSQL/Knex physical schema and admission/claim services exist in `packages/db/`. Their correctness is not accepted yet: review reproduced a claim without a waiting reservation and a migration rollback error. The original three PostgreSQL tests passed but did not cover these cases. See [initial evidence](../05-implementation/experiments/database-admission.md) and [review findings](../05-implementation/experiments/database-admission-review.md). HTTP routes and later lifecycle transitions remain unimplemented.
 
 [System design](system-design.md) · [Decision log](../04-decisions/technical-decisions.md) · [Vietnamese version](data-and-states.vi.md).
 
@@ -10,7 +10,7 @@ See the [API contract](api-contract.md) for corresponding browser/API operations
 
 Uploading `chuyen-di.mp4` creates video V1, upload U1 and job J1. Worker attempt A1 is interrupted; A2 succeeds. Viewers still see one video V1, publishing only A2. Retain A1 information for investigation and partial-output cleanup.
 
-This motivates separate video/session/job/attempt records. Logical groups below do not require separate tables or databases; physical mapping follows technology selection.
+This motivates separate video/session/job/attempt records. Logical groups below do not require separate databases; the physical mapping is in the Knex migration.
 
 ## 2. Logical records
 
@@ -23,11 +23,25 @@ This motivates separate video/session/job/attempt records. Logical groups below 
 | Processing attempt | `attempt_id`, `job_id`, `attempt_number`, `state`, `output_prefix`, `temp_location`, `started_at`, `finished_at`, `encoder_settings`, `validation_result`, `error` | Isolated execution output, experiment settings/results |
 | Capacity | Five waiting tokens with `holder_type`, `holder_id`; one execution slot with `job_id` and coordination data | Concurrent admission/execution limits, not unlocked state counts |
 
-`revision` detects stale-record updates; ownership tokens identify current authorized operations. Locking/conditional-update implementation follows schema decisions.
+`revision` detects stale-record updates; ownership tokens identify current authorized operations. PostgreSQL/Knex stores these fields, while conditional locking/claim behavior still needs the corrections in the review report.
 
-Client metadata is declared, not verified media information. Record actual size/duration/codecs/dimensions after inspection. Define strong enough file identity before implementation; filename/size/modified-time alone do not prove identical content. Do not assume ETags are content checksums.
+Client metadata is declared, not verified media information. Record actual size/duration/codecs/dimensions after inspection. Filename/size/modified-time alone do not prove identical content; do not assume ETags are content checksums.
 
-## 3. Relationships and invariants
+## 3. Upload and admission defaults
+
+These are implementation defaults, not benchmark results. Keep them aligned with the [API contract](api-contract.md) and update with measured evidence if implementation demonstrates a necessary change.
+
+| Concern | Current rule |
+|---|---|
+| Input boundary | Maximum declared and assembled size is 500,000,000 bytes; maximum duration is 300 seconds. The server derives part count and verifies actual total bytes. |
+| Multipart parts | Initial part size is 16 MiB (16,777,216 bytes). Verify nonfinal/final sizes and reject invalid part numbering. |
+| File identity | Use full-file SHA-256. Browser hashing is incremental and off the UI thread with bounded memory; persist algorithm/digest, compare again after reselection, and stream a server-side digest after assembly before media processing. A mismatch is terminal. |
+| Upload activity | Heartbeat about every 30 seconds during active upload; confirmed receipts may refresh activity, reads do not. Expire after 24 hours inactive and do not revive an expired session. |
+| Part URLs | Start with a 5-minute lifetime and never outlive the session's remaining upload rights. Reconcile in-flight requests and actual storage state around completion/expiry. |
+| Completion ownership | Persist CREATING/COMPLETING intent before storage side effects. Acquire conditional completion ownership before authoritative final part verification. Initial operation lease: 120 seconds, renew about every 20 seconds with bounded storage timeouts. Reconcile before repeating an ambiguous complete/abort. |
+| Admission | Five durable waiting reservations include active uploads and queued jobs. Transfer session → job → one execution slot transactionally; never use an unlocked count-then-insert check. Begin intake only with at least 10 GiB free disk headroom and bounded output settings; record actual disk behavior. |
+
+## 4. Relationships and invariants
 
 - One video has one upload session in MVP; uploading again after expiration creates a new video/session. Source replacement is excluded.
 - At most one logical job per `(video_id, processing_version)`; repeated completion adds no job.
@@ -37,7 +51,18 @@ Client metadata is declared, not verified media information. Record actual size/
 - Store file locations, not video bytes, in metadata records. Include algorithm alongside checksum values.
 - Retain coordination metadata while storage reconciliation or cleanup remains incomplete.
 
-## 4. Proposed transitions
+### Processing, publication and cleanup defaults
+
+- Run exactly one transcoding runner. A job has at most three execution attempts including the first. Use database time; initial job lease is 30 seconds with heartbeat about every 5 seconds. Poll/reconcile about every 5 seconds with error backoff. Retry delays start at 5 seconds, then 20 seconds. A job in `RETRY_WAIT` retains the execution slot.
+- Invalid/corrupt/unsupported media, declared-versus-actual size mismatch and identity-digest mismatch are terminal. Transient network/process interruption may retry within the attempt cap. Deterministic encoder configuration errors are terminal until corrected; storage/database outages do not permit hidden retry loops.
+- Normalize rotation before checking display dimensions. For landscape and portrait sources alike, the long edge must be at most 1920 pixels and the short edge at most 1080 pixels (including 1080×1920), without upscaling. For a source short edge ≥720, make 360p and 720p; for [360,720), make 360p only; below 360, make one source-sized, even-dimension-compatible profile with no upscale. Name portrait profiles by short edge. Accept silent input and one AAC track; reject unsupported HDR/high-bit-depth and unexpected tracks clearly. Freeze exact probe predicates and profiles with fixtures before media implementation.
+- Validate fixtures for landscape 1080p with AAC, silent 1080p, portrait, 480p, below 360p, unsupported codec/extra tracks, corrupt input and oversized/overlong metadata. Generate short deterministic fixtures with a pinned encoder command or record licensed-media provenance; do not commit large binaries.
+- Run FFmpeg as an asynchronous child process using an argument array and no shell. Initial wall timeout is 20 minutes; cap the retained stderr tail at 64 KiB. Container/init/process-group shutdown must stop and reap old children. If termination cannot be verified after ownership loss, fail closed and do not start replacement work.
+- Write every attempt under an isolated output prefix. `READY` requires successful probe/decode validation, complete HLS VOD playlists, every referenced nonempty segment, consistent durations/codecs/profile geometry and expected audio. Persist the permitted relative resource list; atomically commit job success, published attempt and video `READY` pointer.
+- Initially use H.264/AAC, HLS MPEG-TS VOD and segments/keyframes near four seconds. Starting video targets are about 800 kbps for 360p and 2.5 Mbps for 720p, with about 128 kbps AAC when audio is present; cap maxrate/buffer and CPU preset/thread use. These are starting settings, not performance measurements. Record encoder versions/settings and tune only from evidence.
+- Cleanup starts as a manual CLI. Preserve source through retries and retain published output. Abandoned/failed attempt output is eligible after an initial one-hour grace only when inactive and unpublished; terminal-failure source starts with 24-hour retention. A READY source may be manually removed after validation. Recheck ownership and references before deletion; retain recovery metadata until cleanup completes.
+
+## 5. Intended transitions
 
 ### Video
 
@@ -80,18 +105,18 @@ Heartbeat/part reports extend only still-valid UPLOADING sessions under an atomi
 | RUNNING | FAILED | Nonretryable/exhausted failure; close attempt and release slot |
 | RETRY_WAIT | FAILED | Recovery confirms inability to continue; record cause/release slot |
 
-Minimal attempt states: RUNNING, STAGED (written/validated but unpublished), PUBLISHED, FAILED, ABANDONED. PUBLISHED is committed with video publication. Ownership transfer prevents staging/publication with stale tokens.
+The physical attempt states are `RUNNING`, `RETRY_WAIT`, `SUCCEEDED`, `FAILED` and `ABANDONED`. Publication is represented by `videos.published_attempt_id` referencing a successful attempt, committed with video `READY`; it is not an additional attempt state. Ownership transfer prevents a stale worker from changing state or publishing.
 
 Lease expiration does not establish process death. Local process/container/subprocess control must stop old execution before replacement. RETRY_WAIT does not release its execution slot to another job.
 
-## 5. Changes that must be coordinated atomically
+## 6. Changes that must be coordinated atomically
 
 | Operation | Atomic coordination changes | External storage work |
 |---|---|---|
 | Create session | Waiting token + video/session + request key | Initiate multipart after intent commit; recover the gap |
 | Complete | COMPLETED session + QUEUED video + unique job + token holder transfer | Verify object before commit; no long transaction across calls |
 | Start job | Waiting-token/execution-slot transfer + RUNNING job + new attempt/owner | Download/validate/encode after commit |
-| Succeed | SUCCEEDED job + PUBLISHED attempt + READY/output pointer + slot release | Write/validate all output before commit |
+| Succeed | SUCCEEDED job + successful attempt + READY/output pointer + slot release | Write/validate all output before commit |
 | Retry | End/invalidate old attempt + RETRY_WAIT/schedule + retain slot | Stop old subprocess; clean inactive output later |
 | Terminal failure | FAILED job/video + closed attempt + slot release | Retain/clean source/output according to remaining recovery needs |
 
@@ -99,7 +124,7 @@ Responses may be lost after successful execution. `create_request_key` rediscove
 
 Cleanup needs progress records/fields and conditional ownership; file deletion cannot share a database transaction. Physical storage remains open. Mark/lock cleanup eligibility to prevent concurrent publication, and verify attempt inactivity plus absence of publication references before deleting.
 
-## 6. Required validation
+## 7. Required validation
 
 - Replaying creation/completion with the same request key creates no duplicate logical session/job.
 - Completion/expiration races have one owner; recovery survives failure between systems.
@@ -108,4 +133,4 @@ Cleanup needs progress records/fields and conditional ownership; file deletion c
 - RETRY_WAIT retains its slot; restart/failure/expiration leak no reservations.
 - READY never points to missing media, deleted attempts or stale output.
 
-Heartbeat/lease/backoff values, file identity and physical schema remain to be resolved with technology and experiments. Next define the API contract: browser operations, status/errors and repeat calls after interruption.
+HTTP routes and later lifecycle transitions remain unimplemented. The timing and processing values above are initial defaults pending their real integration and media evidence.

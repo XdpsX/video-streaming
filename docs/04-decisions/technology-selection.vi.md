@@ -1,12 +1,12 @@
 # Lựa chọn công nghệ cho bản triển khai đầu tiên
 
-**Ngày:** 01/12/2026; cập nhật M1 ngày 02/12/2026. **Trạng thái:** đã cập nhật theo lựa chọn rõ ràng của người dùng: Node.js + TypeScript + Express cho backend. Baseline Python trước đó được thay thế ở ADR-013, giữ lịch sử trong ADR-012. Pin M0 và M1 đã cố định; kiểm chứng tích hợp rộng và benchmark vẫn còn thiếu.
+**Trạng thái:** Node.js + TypeScript + Express là baseline backend đã chốt (ADR-013); React + TypeScript + Vite là baseline frontend đã chốt (ADR-016). Pin runtime, storage và thư viện database đã cố định. Môi trường/storage đã nghiệm thu theo bằng chứng; database admission còn hai finding review chưa xử lý. Kiểm chứng tích hợp rộng và benchmark vẫn còn thiếu.
 
 [Thiết kế](../02-design/system-design.vi.md) · [API](../02-design/api-contract.vi.md) · [Nhật ký quyết định](technical-decisions.vi.md) · [Bản tiếng Anh](technology-selection.md).
 
 ## 1. Bộ công nghệ ban đầu
 
-### Pin ban đầu tại M0
+### Pin runtime, storage và công cụ nền tảng
 
 Các pin chính xác dưới đây đã được ghi vào manifest/lockfile theo các nhánh phát hành ổn định còn hỗ trợ. Chưa phải tất cả đều được kiểm tra runtime. Node 24 vẫn là nhánh LTS và khớp Node 24.22.1 cài trong máy. Tag Compose là pin phiên bản, chưa xác minh digest của image.
 
@@ -22,12 +22,12 @@ Các pin chính xác dưới đây đã được ghi vào manifest/lockfile theo
 | ESLint / typescript-eslint | `10.16.0` / `8.74.0` |
 | AWS SDK S3 / presigner | `3.1182.0` / `3.1182.0` |
 
-`package-lock.json` ghi đầy đủ dependency bắc cầu. Xem [runbook M0](../05-implementation/runbook.md) và [báo cáo thực nghiệm](../05-implementation/experiments/m0-environment.md) để biết lệnh và giới hạn kiểm chứng.
+`package-lock.json` ghi đầy đủ dependency bắc cầu. Xem [runbook local](../05-implementation/runbook.md) và [báo cáo thực nghiệm](../05-implementation/experiments/local-runtime-and-storage.md) để biết lệnh và giới hạn kiểm chứng.
 
-### Pin database M1
+### Pin thư viện database
 
 - Knex `3.3.0` và pg `8.23.1`, được ghim trong `packages/db/package.json` và `package-lock.json`.
-- Runner migration gọi API migration của Knex. ESM loader của CLI lỗi với runtime Node 24 trong M1; lỗi và cách thay thế được ghi tại [thực nghiệm M1](../05-implementation/experiments/m1-database.md).
+- Runner migration gọi API migration của Knex. ESM loader của CLI lỗi với runtime Node 24; lỗi và cách thay thế được ghi tại [bằng chứng database](../05-implementation/experiments/database-admission.md). Review sau đó phát hiện rollback migration còn lỗi; xem [finding](../05-implementation/experiments/database-admission-review.md).
 
 | Vai trò | Lựa chọn | Vì sao có mặt |
 |---|---|---|
@@ -36,11 +36,11 @@ Các pin chính xác dưới đây đã được ghi vào manifest/lockfile theo
 | Truy cập database | Knex + pg; Knex migrations | Query builder/SQL rõ ràng, transaction và lịch sử thay đổi schema; chưa dùng ORM |
 | Hàng đợi công việc | Bảng job PostgreSQL | Cùng transaction với metadata, chưa thêm broker riêng |
 | Worker | Node.js + TypeScript, process riêng, chung module nghiệp vụ với API | Claim, heartbeat, retry, reconciliation và điều khiển process media |
-| Object storage | SeaweedFS một node, có volume | Ứng viên đã chọn để kiểm chứng API S3 multipart/presigned/persistence; việc dùng chính thức phụ thuộc kết quả |
+| Object storage | SeaweedFS một node, volume bền vững | Cấu hình local đã qua kiểm tra Chrome về multipart, CORS/ETag, chữ ký/hết hạn và dữ liệu sau restart; resume sau reload và tài nguyên còn chưa kiểm chứng |
 | Client storage | AWS SDK for JavaScript v3: `@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner` | Gọi API S3 và ký URL; phải kiểm chứng với endpoint SeaweedFS, không giả định mọi hành vi giống AWS |
 | Xử lý media | FFmpeg + ffprobe | Kiểm tra, chuyển mã, đóng gói và kiểm tra output |
 | Playback | HLS VOD + hls.js, H.264/AAC, segment MPEG-TS ban đầu | Một pipeline ABR hai mức để kiểm chứng trên Chrome |
-| Giao diện | HTML/CSS + TypeScript, Vite; không thêm framework UI ở bản đầu | Ít màn hình, tập trung upload/resume/status/playback; build static assets |
+| Giao diện | React + TypeScript + Vite | Baseline đã chốt; build static assets cho Express phục vụ. Hiện chưa có dependency React hay hành vi UI |
 | Chạy local | Docker Compose trên Docker/WSL2 | Khởi động API, worker, PostgreSQL và storage với cấu hình có thể lặp lại |
 | Quan sát | Log có cấu trúc + request/video/job/attempt ID, thời gian và số đo tài nguyên | Điều tra lỗi và ghi kết quả thực nghiệm trước khi thêm monitoring stack |
 
@@ -79,7 +79,7 @@ PostgreSQL có cơ chế `SKIP LOCKED` cho truy cập bảng dạng queue; SQLit
 ## 4. Những thành phần chưa thêm
 
 - RabbitMQ/SQS/Redis queue/Celery: giữ các phương án đã nghiên cứu, chưa triển khai vì bảng job đang đáp ứng vai trò đã thiết kế. Broker/outbox trở thành bài mở rộng nếu đổi trọng tâm học hoặc yêu cầu.
-- React/Vue/Next.js: chưa cần cho vài màn hình và UI tối giản; vanilla TypeScript vẫn phải tách module upload/state/player để dễ hiểu.
+- Vue cũng phù hợp nhưng React là baseline đã chốt. Vanilla TypeScript ít dependency hơn nhưng cần tự điều phối DOM/state nhiều hơn. Hiện chưa có nhu cầu cụ thể cho Angular, Next.js/SSR, Redux hoặc UI component suite.
 - Nginx/CDN/cache: chưa thêm cho bản đầu. API cung cấp đường đọc media có kiểm tra publication và đọc stream từ storage; phạm vi local 1–3 viewer được dùng kiểm chứng. Vì media đi qua API nên phải ghi nhận chi phí băng thông/tài nguyên của phương án này, không coi đây là thiết kế phân phối production.
 - Kubernetes, Kafka, Elasticsearch và monitoring stack riêng: chưa có vai trò bắt buộc trong các yêu cầu hiện tại.
 
@@ -87,18 +87,17 @@ PostgreSQL có cơ chế `SKIP LOCKED` cho truy cập bảng dạng queue; SQLit
 
 ## 5. Cách đóng gói local
 
-Đề xuất 4 service runtime: `api`, `worker`, `postgres`, `storage`. API và worker chung codebase, có thể dùng chung image với command khác nhau. Static frontend được build trước rồi API phục vụ; Vite dev server chỉ dùng khi phát triển UI.
+Có 4 runtime service: `api`, `worker`, `postgres`, `storage`. API và worker là hai process riêng trong một codebase, có thể dùng chung image nhưng command khác nhau; chúng vẫn dùng chung CPU/RAM local và cần ownership bền vững cùng supervision subprocess. React không thêm runtime service. Build frontend static assets cho Express phục vụ; Vite dev server chỉ dùng khi phát triển UI.
 
 PostgreSQL và storage có volume riêng. Worker có vùng tạm riêng, dọn được; startup không tự xóa volume. API và storage chỉ publish port cần thiết lên loopback máy host. Browser dùng endpoint storage truy cập được từ host, worker dùng endpoint nội bộ; URL đã ký không được đổi hostname tùy tiện.
 
-Không cài toàn bộ tool trực tiếp vào Windows nếu container có thể đáp ứng. Phải kiểm tra quyền Docker trước khi chạy spike; lần đọc Docker API trước bị từ chối nên chưa biết khả năng runtime thực tế. Chưa tạo container hay sửa cấu hình máy trong bước lựa chọn này.
+Không cài toàn bộ tool trực tiếp vào Windows nếu container có thể đáp ứng. Compose local và storage browser spike đã được kiểm chứng; xem [runbook](../05-implementation/runbook.md) và [bằng chứng storage](../05-implementation/experiments/local-runtime-and-storage.md). Điều này chưa chứng minh xử lý media hoặc giới hạn tài nguyên.
 
 ## 6. Cửa kiểm chứng trước khi coi baseline là hoạt động
 
-1. Chọn Node LTS còn hỗ trợ và bản ổn định tương thích; pin Node/Express/TypeScript/PostgreSQL/SeaweedFS/FFmpeg cùng thư viện, commit lockfile và image tag/digest. Không chép số phiên bản của trang docs vào cấu hình hoặc dùng `latest` như cam kết tái lập.
-2. Spike storage: multipart ít nhất 3 part, presigned PUT, CORS/ETag, expire/tamper, restart giữ object/phiên, abort và nguồn lực.
-3. Spike database: transaction/unique key, claim đồng thời, chuyển reservation/slot và restart giữ job; test bằng PostgreSQL thật trong local, không thay bằng SQLite rồi suy ra cùng hành vi khóa.
-4. Spike media: clip ngắn có/không tiếng, hai mức, HLS/Chrome, seek và throttling; ghi CPU/RAM/đĩa và cấu hình encoder.
-5. Sau khi các nền tảng đạt, dựng luồng dọc upload → job → playback; thêm recovery/race/cleanup và bằng chứng nghiệm thu theo từng bước.
+1. Pin phiên bản ổn định được hỗ trợ và ghi đúng runtime/image. Môi trường local, readiness PostgreSQL và storage browser spike đã đạt theo runbook/evidence.
+2. Sửa finding database: atomic reject claim khi không có reservation; sửa migration rollback; kiểm tra up/rollback/up và regression test trên schema PostgreSQL thật được cô lập.
+3. Trước media implementation, kiểm tra fixture ngắn có/không audio, hai mức, HLS/Chrome, seek/throttling và đo tài nguyên/cấu hình encoder.
+4. Sau khi database gate đạt, dựng luồng upload → job → playback và kiểm chứng dần recovery/race/cleanup.
 
 Nếu spike không đạt, ghi rõ thất bại, phương án thay thế và lý do đổi trong nhật ký. Không coi một công nghệ đã chọn là đã chứng minh đúng.
