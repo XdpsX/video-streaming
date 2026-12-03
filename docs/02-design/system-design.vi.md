@@ -1,6 +1,6 @@
 # Thiết kế hệ thống — Bản tổng hợp ban đầu
 
-**Trạng thái:** Express có liveness/readiness và các route ban đầu để tạo session, xin part URL, xác nhận part và heartbeat. PostgreSQL admission, adapter S3 SeaweedFS và UI React upload trực tiếp tối thiểu đã qua kiểm tra ban đầu bằng Chrome, PostgreSQL và SeaweedFS thật; đang chờ review độc lập. Resume, complete, xử lý media, playback và publication vẫn là thiết kế dự kiến. Xem [tiến độ](../05-implementation/progress.md), [bằng chứng storage](../05-implementation/experiments/local-runtime-and-storage.md), [bằng chứng sửa database](../05-implementation/experiments/database-admission-corrections.md) và [bằng chứng upload ban đầu](../05-implementation/experiments/upload-initial-upload.md).
+**Trạng thái:** Express có liveness/readiness và các route upload-session/part/heartbeat. PostgreSQL admission và reconciliation receipt, adapter S3 SeaweedFS, upload browser trực tiếp và resume sau reload đã qua kiểm tra local với PostgreSQL, SeaweedFS và Chrome; hai finding review resume đã có regression fix và đang chờ review độc lập lại. Complete, xử lý media, playback và publication vẫn là thiết kế dự kiến. Xem [tiến độ](../05-implementation/progress.md), [bằng chứng storage](../05-implementation/experiments/local-runtime-and-storage.md), [bằng chứng sửa database](../05-implementation/experiments/database-admission-corrections.md), [bằng chứng upload ban đầu](../05-implementation/experiments/upload-initial-upload.md) và [bằng chứng resume](../05-implementation/experiments/upload-resume.md).
 
 [Yêu cầu](../01-context/requirements-and-constraints.vi.md) · [Nhật ký quyết định](../04-decisions/technical-decisions.vi.md) · [Bản tiếng Anh](system-design.md).
 
@@ -10,7 +10,7 @@ Xem [diagram kiến trúc và các luồng dùng chung](diagrams.md). Theo thi�
 
 | Vai trò | Hiểu đơn giản | Công nghệ hiện tại |
 |---|---|---|
-| Trang web | UI upload/resume, trạng thái và playback | React + TypeScript + Vite đã hash bằng Web Worker và gửi part trực tiếp; chưa nghiệm thu reload/resume |
+| Trang web | UI upload/resume, trạng thái và playback | React + TypeScript + Vite hash bằng Web Worker, khôi phục payload tạo phiên sau reload, đối chiếu PUT không rõ kết quả trước khi retry và resume sau khi chọn lại rồi hash file; đang chờ review độc lập lại |
 | Backend API | Điều phối HTTP, kiểm tra, trạng thái và đọc media đã công bố | Node.js + TypeScript + Express có route upload ban đầu; complete và đọc media chưa triển khai |
 | Kho dữ liệu bền vững | Thông tin video/session/job | PostgreSQL 18.6 và Knex admission, ownership, receipt đã có; vòng đời complete/job chưa triển khai |
 | Object storage | Byte nguồn/output | Adapter S3 cho SeaweedFS 4.55 hỗ trợ multipart, xác minh/list part, ký URL và stream nguồn; upload browser ban đầu đã qua kiểm tra CORS/ETag và receipt |
@@ -21,7 +21,7 @@ Xem [diagram kiến trúc và các luồng dùng chung](diagrams.md). Theo thi�
 
 ### Ranh giới frontend dự kiến
 
-Dùng React component để hiển thị màn hình và trạng thái. UI upload ban đầu dùng module upload để retry có giới hạn, tối đa hai PUT đồng thời, và tính SHA-256 incremental trong browser Web Worker với bộ nhớ hữu hạn. Kiểm tra identity khi reload/chọn lại file và module player vẫn là phần tiếp theo. Browser Web Worker này khác backend media worker và Node.js `worker_threads`.
+Dùng React component để hiển thị màn hình và trạng thái hiện tại. Module upload retry có giới hạn, tối đa hai PUT đồng thời, và tính SHA-256 toàn file incremental trong browser Web Worker với bộ nhớ hữu hạn. Sau reload, người dùng chọn lại file; client khôi phục title và request key đã lưu, xác minh SHA-256 toàn file, đọc trạng thái session bền vững và các part thực tế trên storage rồi chỉ gửi part còn thiếu. Thời điểm sửa file chỉ là metadata, không xác định nội dung. Khi PUT lỗi với phản hồi không rõ ràng, client đợi các request cùng batch kết thúc/hủy rồi đối chiếu storage trước khi gửi lại; part hợp lệ đã có sẽ được ghi receipt mà không truyền byte lần nữa. Player vẫn là phần tiếp theo. Browser Web Worker này khác backend media worker và Node.js `worker_threads`.
 
 ## 2. Một video đi qua hệ thống
 
@@ -89,9 +89,9 @@ Thao tác giữ/chuyển/giải phóng chỗ phải được bảo vệ bằng t
 
 ## 6. Lựa chọn còn mở và bước tiếp theo
 
-- Sửa claim và rollback migration đã qua review độc lập. Upload ban đầu đã có bằng chứng browser thật; bước tiếp theo là review độc lập trước khi triển khai resume.
+- Sửa claim và rollback migration đã qua review độc lập. Upload ban đầu và resume sau reload có bằng chứng browser thật; hai sửa đổi theo review resume cần được review độc lập lại trước khi làm completion.
 - Baseline hiện tại ở [lựa chọn công nghệ](../04-decisions/technology-selection.vi.md): backend/worker Node.js/TypeScript, Express cho API, PostgreSQL metadata/job; chưa cần DBMS thứ hai hoặc microservices theo yêu cầu hiện tại.
-- Các kiểm tra browser đã ghi nhận xác nhận multipart storage, CORS/ETag, từ chối chữ ký/hết hạn và dữ liệu còn sau restart. Resume sau reload và đo tài nguyên chưa kiểm chứng; media behavior chưa được thử.
+- Các kiểm tra browser đã ghi nhận multipart storage, CORS/ETag, từ chối chữ ký/hết hạn, dữ liệu còn sau restart và resume sau reload. Test resume chèn phản hồi URL hết hạn tại biên browser; chưa chứng minh SeaweedFS tự từ chối URL hết hạn trong luồng này. Completion, đo tài nguyên và media behavior chưa được thử.
 - Triển khai và kiểm chứng đường API streaming đã chọn cho output được công bố. Nếu bucket/prefix cho đọc trực tiếp thì cần cơ chế riêng để bảo vệ staging; chỉ giấu URL không đủ.
 - Hoàn tất OpenAPI trước khi triển khai từng route; thử các mặc định timing worker/media và giới hạn disk admission bằng fixture/tài nguyên thực.
 - Chốt số đo baseline rồi ngưỡng nghiệm thu; không tuyên bố thiết kế này đã đạt hiệu năng.

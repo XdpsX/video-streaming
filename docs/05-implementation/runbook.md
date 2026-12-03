@@ -46,7 +46,21 @@ npm run build
 docker compose --env-file .env up --build -d api
 ```
 
-This initial slice does not resume after reload, complete uploads, create processing jobs or play video. Its real-browser evidence and exact limits are recorded in [initial upload evidence](experiments/upload-initial-upload.md). The browser run confirmed three parts for a 34,000,000-byte fixture and at most two concurrent storage PUTs.
+## Resume an interrupted upload
+
+Start/Resume disable overlapping actions while busy. Pause cancels the current operation; unmount also aborts it and releases the hash worker. Reselect the same file to resume a saved session. For compiler coverage of source and tests, run `npm run typecheck`; `npm run typecheck:tests` runs only the no-emit test projects. See [code-quality evidence](experiments/code-quality.md).
+
+Open the web app after an interrupted upload. Reselect the original file and choose **Resume saved upload**. The browser recomputes the full-file SHA-256 before calling session/part APIs. A mismatch stops before any storage request. For a matching file, the API reconciles current SeaweedFS parts with PostgreSQL receipts, and the browser sends only missing parts. If a PUT response is ambiguous, the client settles sibling requests and checks actual storage before retrying; a valid stored part is recorded without retransmission. Retries are bounded to three batch attempts. A lost create response preserves the original title and idempotency key; the same file content is matched by SHA-256, filename and size, not its mutable last-modified timestamp. A COMPLETING session is polled; an expired session is not revived. Resume has real Chrome evidence for this local configuration; see [resume evidence](experiments/upload-resume.md).
+
+To reproduce the browser check, start PostgreSQL, SeaweedFS and the API as described above, ensure Google Chrome is installed, then run:
+
+```powershell
+npm run test:upload-browser
+```
+
+The test starts Vite on loopback and uses the running API/storage. It creates and removes only its own upload resources. It does not complete the multipart upload or verify the assembled object digest. The test injects a 403 expired-URL response at the browser boundary; it does not establish SeaweedFS expiry behavior in that exact flow.
+
+Completion, job creation and playback are not implemented yet. Initial-upload evidence and limits are in [initial upload evidence](experiments/upload-initial-upload.md).
 
 ## SeaweedFS browser spike
 

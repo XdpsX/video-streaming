@@ -1,6 +1,6 @@
 # Technology Selection for the Initial Implementation
 
-**Status:** Node.js + TypeScript + Express is the accepted backend baseline (ADR-013); React + TypeScript + Vite is the accepted frontend baseline (ADR-016). Runtime, database and storage versions are pinned. Environment/storage and initial-upload checks are recorded; database admission corrections passed isolated regression tests and independent review. Resume, completion/recovery, broad media integration and benchmarks remain incomplete.
+**Status:** Node.js + TypeScript + Express is the accepted backend baseline (ADR-013); React + TypeScript + Vite is the accepted frontend baseline (ADR-016). Runtime, database and storage versions are pinned. Environment/storage and initial-upload checks are recorded; database admission corrections passed isolated regression tests and independent review. Resume has local evidence and awaits independent review; completion/recovery, broad media integration and benchmarks remain incomplete.
 
 [Design](../02-design/system-design.md) · [API](../02-design/api-contract.md) · [Decisions](technical-decisions.md) · [Vietnamese version](technology-selection.vi.md).
 
@@ -39,11 +39,11 @@ These exact pins were selected from supported stable release lines and written i
 | Database access | Knex + pg; Knex migrations | Explicit queries/SQL, transactions and schema history; no ORM initially |
 | Work queue | PostgreSQL job table | Share metadata transactions without another broker |
 | Worker | Separate Node.js/TypeScript process sharing business modules | Claim, heartbeat, retry, reconciliation and media subprocess control |
-| Object storage | Single-node SeaweedFS with persistent volume | Tested local configuration passed Chrome multipart, CORS/ETag, signature/expiry and restart-persistence checks; resume-after-reload and resource behavior remain unverified |
+| Object storage | Single-node SeaweedFS with persistent volume | Tested local configuration passed Chrome multipart, CORS/ETag, signature/expiry, restart-persistence and resume reconciliation checks; independent resume review and resource measurements remain pending |
 | Storage SDK | AWS SDK for JavaScript v3: `@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner` | S3 operations/signing; verify SeaweedFS endpoint behavior |
 | Media processing | FFmpeg + ffprobe | Inspection, transcoding, packaging and output validation |
 | Playback | HLS VOD + hls.js, H.264/AAC, initially MPEG-TS | One two-level ABR pipeline on Chrome |
-| UI | React + TypeScript + Vite | Initial direct uploader is implemented and serves as static assets from Express; reload/resume and completion remain incomplete |
+| UI | React + TypeScript + Vite | Direct uploader and reload/resume are implemented and served as static assets from Express; resume review is pending and completion remains incomplete |
 | Local runtime | Docker Compose on Docker/WSL2 | Reproducible API/worker/PostgreSQL/storage configuration |
 | Observability | Structured logs with request/video/job/attempt IDs and timing/resource measurements | Investigate failures and record experiments before adding a monitoring stack |
 

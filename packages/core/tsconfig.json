@@ -12,8 +12,5 @@
     "skipLibCheck": true
   },
   "include": ["src/**/*.ts"],
-  "references": [
-    { "path": "../db" },
-    { "path": "../storage" }
-  ]
+  "references": []
 }

@@ -47,7 +47,7 @@ These are local implementation targets. Large-scale scenarios in the problem def
 | FR-09 | Provide cleanup for abandoned uploads and failed-attempt output | Create incomplete uploads and failed processing artifacts; run cleanup and verify removal without damaging active or ready data |
 | FR-10 | Expose basic upload, processing and playback status in a minimal UI | A user can upload, see progress/state or failure, and open a ready video |
 
-The agreed upload direction is direct upload with S3-style multipart. SeaweedFS passed the recorded local compatibility checks; resume-after-reload and resource limits still require evidence. PostgreSQL metadata/jobs are the selected design; admission corrections pass the isolated regression suite and await independent review. See the [upload](../03-research/technical-research-upload.md), [job](../03-research/technical-research-jobs.md) and [media](../03-research/technical-research-media.md) research, [decision log](../04-decisions/technical-decisions.md) and [current progress](../05-implementation/progress.md).
+The agreed upload direction is direct upload with S3-style multipart. The local SeaweedFS configuration passed the recorded compatibility checks, and resume-after-reload has local Chrome/PostgreSQL/SeaweedFS evidence awaiting independent review; resource limits still require measurement. PostgreSQL metadata/jobs are the selected design; admission corrections passed independent review. See the [upload](../03-research/technical-research-upload.md), [job](../03-research/technical-research-jobs.md) and [media](../03-research/technical-research-media.md) research, [decision log](../04-decisions/technical-decisions.md) and [current progress](../05-implementation/progress.md).
 
 ### 3.1 Agreed operating policies
 
@@ -97,4 +97,4 @@ Optional after the required flow works: local cache hit/miss and origin offloadi
 
 Design discussion only: global CDN distribution and production-scale viewer counts. Production readiness is not a completion criterion. The existing exclusions for livestreaming and other YouTube business features still apply.
 
-Next: complete independent review of the PostgreSQL admission corrections before implementing upload routes. Then verify upload/resume, worker and ABR behavior against the acceptance criteria. Any scope reduction must be made explicit rather than treating an unverified requirement as complete.
+Next: complete independent review of the resume implementation before implementing upload completion and recovery. Then verify upload acceptance, worker and ABR behavior against the criteria. Resume has local evidence but is not accepted until review closes. Any scope reduction must be explicit rather than treating an unverified requirement as complete.

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { hashBlob } from '../src/upload/hash.js';
-import { createUploadController } from '../src/upload/controller.js';
+import { UploadApiError, UploadNetworkError } from '../src/upload/api.js';
+import type { UploadDraft } from '../src/upload/persistence.js';
+import { createUploadController, type UploadControllerDependencies } from '../src/upload/controller.js';
 
 test('hashBlob computes the SHA-256 digest incrementally', async () => {
   const progress: number[] = [];
@@ -32,7 +34,7 @@ test('hashBlob stops after cancellation without reading the next chunk', async (
 
 test('controller saves the idempotency request before POST and uploads with at most two concurrent PUTs', async () => {
   const file = new File([new Uint8Array(33 * 1024 * 1024)], 'clip.mp4', { type: 'video/mp4' });
-  let saved: unknown;
+  let saved: UploadDraft | undefined;
   let activePuts = 0;
   let peakPuts = 0;
   const reported: number[] = [];
@@ -40,7 +42,6 @@ test('controller saves the idempotency request before POST and uploads with at m
     hash: async () => 'd'.repeat(64),
     loadDraft: () => null,
     saveDraft: (draft) => { saved = draft; },
-    clearDraft: () => { saved = undefined; },
     api: {
       async createSession(key, payload) {
         assert.ok(saved, 'request key and payload must be persisted before POST');
@@ -70,9 +71,44 @@ test('controller saves the idempotency request before POST and uploads with at m
   assert.equal((saved as { session_id?: string }).session_id, 'session-1');
 });
 
+test('a created session with a different declared file size is rejected before storage access', async () => {
+  const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4' });
+  let storageReads = 0;
+  let storagePuts = 0;
+  const controller = createUploadController({
+    hash: async () => 'd'.repeat(64),
+    loadDraft: () => null,
+    saveDraft: () => undefined,
+    api: {
+      async createSession() {
+        return {
+          video_id: 'video-1',
+          session_id: 'session-1',
+          state: 'UPLOADING',
+          status_url: '/status',
+          expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+          declared_size: 2_048,
+          part_size: 16_777_216,
+          part_count: 1,
+        };
+      },
+      async getSession() { throw new Error('not needed'); },
+      async getParts() { storageReads += 1; return { parts: [], missing_part_numbers: [1] }; },
+      async getPartUrls() { return { parts: [] }; },
+      async reportReceipt() { throw new Error('not expected'); },
+      async heartbeat() { throw new Error('not expected'); },
+    },
+    async putPart() { storagePuts += 1; return { etag: 'etag' }; },
+  });
+
+  await assert.rejects(controller.upload(file, 'Demo clip', new AbortController().signal), /does not match the selected file/);
+  assert.equal(storageReads, 0);
+  assert.equal(storagePuts, 0);
+});
+
 test('a failed part batch cancels and settles sibling PUTs before a retry starts', async () => {
   const file = new File([new Uint8Array(33 * 1024 * 1024)], 'clip.mp4', { type: 'video/mp4' });
-  let saved: Record<string, unknown> | null = null;
+  let saved: UploadDraft | null = null;
   let uploadCalls = 0;
   let receiptCalls = 0;
   let activePuts = 0;
@@ -80,9 +116,8 @@ test('a failed part batch cancels and settles sibling PUTs before a retry starts
   const callerSignals: AbortController[] = [];
   const controller = createUploadController({
     hash: async () => 'e'.repeat(64),
-    loadDraft: () => saved as never,
-    saveDraft: (draft) => { saved = draft as unknown as Record<string, unknown>; },
-    clearDraft: () => { saved = null; },
+    loadDraft: () => saved,
+    saveDraft: (draft) => { saved = draft; },
     api: {
       async createSession() {
         return { video_id: 'video-1', session_id: 'session-1', state: 'UPLOADING', status_url: '/status', expires_at: new Date(Date.now() + 86_400_000).toISOString(), declared_size: file.size, part_size: 16_777_216, part_count: 3 };
@@ -94,7 +129,7 @@ test('a failed part batch cancels and settles sibling PUTs before a retry starts
       },
       async reportReceipt(_sessionId, partNumber, etag, size) {
         receiptCalls += 1;
-        if (receiptCalls === 1 && partNumber === 2) throw new Error('injected receipt failure');
+        if (receiptCalls === 1 && partNumber === 2) throw new UploadApiError(400, 'INVALID_REQUEST', 'injected receipt failure', false);
         return { part_number: partNumber, etag, size, confirmed: true as const };
       },
       async heartbeat() { return { session_id: 'session-1', last_activity_at: new Date().toISOString(), expires_at: new Date(Date.now() + 86_400_000).toISOString() }; },
@@ -140,16 +175,114 @@ test('a failed part batch cancels and settles sibling PUTs before a retry starts
   }
 });
 
+test('pause waits for delayed sibling PUT settlement before another upload can start', async () => {
+  const file = new File([new Uint8Array(32 * 1024 * 1024)], 'clip.mp4', { type: 'video/mp4' });
+  let saved: UploadDraft | null = null;
+  let activePuts = 0;
+  let peakPuts = 0;
+  let calls = 0;
+  let completeFirstAbort: (() => void) | undefined;
+  let signalAllFirstPutsStarted: (() => void) | undefined;
+  const bothFirstPutsStarted = new Promise<void>((resolve) => {
+    signalAllFirstPutsStarted = resolve;
+  });
+  const controller = createUploadController({
+    hash: async () => 'a'.repeat(64),
+    loadDraft: () => saved,
+    saveDraft: (draft) => { saved = draft; },
+    api: {
+      async createSession() {
+        return {
+          video_id: 'video-1',
+          session_id: 'session-1',
+          state: 'UPLOADING',
+          status_url: '/status',
+          expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+          declared_size: file.size,
+          part_size: 16_777_216,
+          part_count: 2,
+        };
+      },
+      async getSession() { throw new Error('not needed'); },
+      async getParts() { return { parts: [], missing_part_numbers: [1, 2] }; },
+      async getPartUrls(_sessionId, partNumbers) {
+        return {
+          parts: partNumbers.map((partNumber) => ({
+            part_number: partNumber,
+            method: 'PUT' as const,
+            url: `https://storage.invalid/${partNumber}`,
+            required_headers: {},
+            expires_at: new Date(Date.now() + 60_000).toISOString(),
+          })),
+        };
+      },
+      async reportReceipt(_sessionId, partNumber, etag, size) {
+        return { part_number: partNumber, etag, size, confirmed: true as const };
+      },
+      async heartbeat() {
+        return {
+          session_id: 'session-1',
+          last_activity_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+        };
+      },
+    },
+    async putPart(url, _bytes, _headers, signal) {
+      const partNumber = Number(url.split('/').at(-1));
+      calls += 1;
+      activePuts += 1;
+      peakPuts = Math.max(peakPuts, activePuts);
+      if (calls <= 2) {
+        if (calls === 2) signalAllFirstPutsStarted?.();
+        return new Promise<{ etag: string }>((_resolve, reject) => {
+          const finishAbort = (): void => {
+            activePuts -= 1;
+            reject(new DOMException('Upload paused.', 'AbortError'));
+          };
+          signal.addEventListener('abort', () => {
+            if (partNumber === 1) completeFirstAbort = finishAbort;
+            else finishAbort();
+          }, { once: true });
+          if (signal.aborted) {
+            if (partNumber === 1) completeFirstAbort = finishAbort;
+            else finishAbort();
+          }
+        });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      activePuts -= 1;
+      return { etag: `"part-${partNumber}"` };
+    },
+  });
+
+  const pauseController = new AbortController();
+  const firstOperation = controller.upload(file, 'Demo clip', pauseController.signal);
+  let firstOperationSettled = false;
+  void firstOperation.finally(() => { firstOperationSettled = true; }).catch(() => undefined);
+  await bothFirstPutsStarted;
+  pauseController.abort();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  assert.equal(firstOperationSettled, false, 'pause must wait while the delayed sibling PUT is pending');
+  assert.equal(activePuts, 1);
+
+  completeFirstAbort?.();
+  await assert.rejects(firstOperation, (error: unknown) => error instanceof Error && error.name === 'AbortError');
+  assert.equal(activePuts, 0);
+
+  await controller.upload(file, 'Demo clip', new AbortController().signal);
+  assert.equal(peakPuts, 2, 'a subsequent operation must not overlap the old sibling PUT');
+});
+
 test('normalized titles reuse the persisted idempotency key after a lost create response', async () => {
   const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4' });
-  let saved: Record<string, unknown> | null = null;
+  let saved: UploadDraft | null = null;
   const requestKeys: string[] = [];
   let createCalls = 0;
-  const controller = createUploadController({
+  const dependencies: UploadControllerDependencies = {
     hash: async () => 'f'.repeat(64),
-    loadDraft: () => saved as never,
-    saveDraft: (draft) => { saved = draft as unknown as Record<string, unknown>; },
-    clearDraft: () => { saved = null; },
+    loadDraft: () => saved,
+    saveDraft: (draft) => { saved = draft; },
     api: {
       async createSession(key, payload) {
         requestKeys.push(key);
@@ -167,11 +300,190 @@ test('normalized titles reuse the persisted idempotency key after a lost create 
       async heartbeat() { return { session_id: 'session-1', last_activity_at: new Date().toISOString(), expires_at: new Date(Date.now() + 86_400_000).toISOString() }; },
     },
     async putPart() { return { etag: '"etag-1"' }; },
-  });
+  };
+  const controller = createUploadController(dependencies);
 
   await assert.rejects(controller.upload(file, ' Demo ', new AbortController().signal), /simulated lost response/);
-  await controller.upload(file, ' Demo ', new AbortController().signal);
-  assert.equal(saved?.title, 'Demo');
+  await createUploadController(dependencies).upload(file, ' Demo ', new AbortController().signal);
+  assert.equal(dependencies.loadDraft()?.title, 'Demo');
   assert.equal(requestKeys.length, 2);
   assert.equal(requestKeys[0], requestKeys[1], 'retry must reuse the persisted idempotency key');
+});
+
+test('resume hashes the reselected file and uploads only parts missing from storage', async () => {
+  const file = new File([new Uint8Array(33 * 1024 * 1024)], 'clip.mp4', { type: 'video/mp4', lastModified: 123 });
+  let saved: UploadDraft | null = {
+    request_key: 'persisted-request-key', title: 'Clip', filename: file.name, declared_size: file.size,
+    last_modified: file.lastModified, identity_algorithm: 'sha256', identity_digest: 'a'.repeat(64), session_id: 'session-1',
+  };
+  const requestedParts: number[][] = [];
+  const uploadedParts: number[] = [];
+  const receiptParts: number[] = [];
+  const controller = createUploadController({
+    hash: async (input) => { assert.equal(input, file); return 'a'.repeat(64); },
+    loadDraft: () => saved,
+    saveDraft: (draft) => { saved = draft; },
+    api: {
+      async createSession() { throw new Error('resume must not create another session'); },
+      async getSession(sessionId) {
+        assert.equal(sessionId, 'session-1');
+        return { video_id: 'video-1', session_id: sessionId, state: 'UPLOADING', status_url: '/status', expires_at: new Date(Date.now() + 86_400_000).toISOString(), declared_size: file.size, part_size: 16_777_216, part_count: 3 };
+      },
+      async getParts() {
+        return { parts: [{ part_number: 1, etag: '"part-1"', size: 16_777_216, confirmed: true }], missing_part_numbers: [2, 3] };
+      },
+      async getPartUrls(_sessionId, numbers) {
+        requestedParts.push(numbers);
+        return { parts: numbers.map((partNumber) => ({ part_number: partNumber, method: 'PUT' as const, url: `https://storage.invalid/${partNumber}`, required_headers: {}, expires_at: new Date(Date.now() + 60_000).toISOString() })) };
+      },
+      async reportReceipt(_sessionId, partNumber, etag, size) { receiptParts.push(partNumber); return { part_number: partNumber, etag, size, confirmed: true as const }; },
+      async heartbeat() { return { session_id: 'session-1', last_activity_at: new Date().toISOString(), expires_at: new Date(Date.now() + 86_400_000).toISOString() }; },
+    },
+    async putPart(url) { uploadedParts.push(Number(url.split('/').at(-1))); return { etag: '"new-part"' }; },
+  });
+
+  await controller.resume(file, 'session-1', new AbortController().signal);
+  assert.deepEqual(requestedParts, [[2, 3]]);
+  assert.deepEqual(uploadedParts, [2, 3]);
+  assert.deepEqual(receiptParts, [2, 3]);
+  assert.equal(saved?.request_key, 'persisted-request-key');
+});
+
+test('resume rejects same-name same-size different bytes before requesting storage parts', async () => {
+  const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4', lastModified: 123 });
+  let storageReads = 0;
+  let storagePuts = 0;
+  const controller = createUploadController({
+    hash: async () => 'b'.repeat(64),
+    loadDraft: () => ({ request_key: 'key-1', title: 'Clip', filename: file.name, declared_size: file.size, last_modified: file.lastModified, identity_algorithm: 'sha256', identity_digest: 'a'.repeat(64), session_id: 'session-1' }),
+    saveDraft: () => undefined,
+    api: {
+      async createSession() { throw new Error('resume must not create another session'); },
+      async getSession() { storageReads += 1; throw new Error('identity must be checked before the API request'); },
+      async getParts() { storageReads += 1; return { parts: [], missing_part_numbers: [1] }; },
+      async getPartUrls() { return { parts: [] }; },
+      async reportReceipt() { throw new Error('not expected'); },
+      async heartbeat() { throw new Error('not expected'); },
+    },
+    async putPart() { storagePuts += 1; return { etag: 'etag' }; },
+  });
+
+  await assert.rejects(controller.resume(file, 'session-1', new AbortController().signal), /does not match the saved upload/);
+  assert.equal(storageReads, 0);
+  assert.equal(storagePuts, 0);
+});
+
+test('resume requests a fresh part URL after storage reports an expired URL', async () => {
+  const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4', lastModified: 123 });
+  let urlRequests = 0;
+  const usedUrls: string[] = [];
+  const controller = createUploadController({
+    hash: async () => 'a'.repeat(64),
+    loadDraft: () => ({ request_key: 'key-1', title: 'Clip', filename: file.name, declared_size: file.size, last_modified: file.lastModified, identity_algorithm: 'sha256', identity_digest: 'a'.repeat(64), session_id: 'session-1' }),
+    saveDraft: () => undefined,
+    api: {
+      async createSession() { throw new Error('resume must not create another session'); },
+      async getSession(sessionId) { return { video_id: 'video-1', session_id: sessionId, state: 'UPLOADING', status_url: '/status', expires_at: new Date(Date.now() + 86_400_000).toISOString(), declared_size: file.size, part_size: 16_777_216, part_count: 1 }; },
+      async getParts() { return { parts: [], missing_part_numbers: [1] }; },
+      async getPartUrls() {
+        urlRequests += 1;
+        return { parts: [{ part_number: 1, method: 'PUT' as const, url: `https://storage.invalid/${urlRequests}`, required_headers: {}, expires_at: new Date(Date.now() + 60_000).toISOString() }] };
+      },
+      async reportReceipt(_sessionId, partNumber, etag, size) { return { part_number: partNumber, etag, size, confirmed: true as const }; },
+      async heartbeat() { return { session_id: 'session-1', last_activity_at: new Date().toISOString(), expires_at: new Date(Date.now() + 86_400_000).toISOString() }; },
+    },
+    async putPart(url) {
+      usedUrls.push(url);
+      if (usedUrls.length === 1) throw new UploadApiError(403, 'REQUEST_EXPIRED', 'The signed URL has expired.', true);
+      return { etag: '"part-1"' };
+    },
+  });
+
+  await controller.resume(file, 'session-1', new AbortController().signal);
+  assert.deepEqual(usedUrls, ['https://storage.invalid/1', 'https://storage.invalid/2']);
+  assert.equal(urlRequests, 2);
+});
+
+test('an ambiguous PUT is reconciled with storage before any retry', async () => {
+  const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4', lastModified: 123 });
+  let partReads = 0;
+  let storagePuts = 0;
+  const reported: Array<{ partNumber: number; etag: string; size: number }> = [];
+  const controller = createUploadController({
+    hash: async () => 'a'.repeat(64),
+    loadDraft: () => null,
+    saveDraft: () => undefined,
+    api: {
+      async createSession() { return { video_id: 'video-1', session_id: 'session-1', state: 'UPLOADING', status_url: '/status', expires_at: new Date(Date.now() + 86_400_000).toISOString(), declared_size: file.size, part_size: 16_777_216, part_count: 1 }; },
+      async getSession() { throw new Error('not needed'); },
+      async getParts() {
+        partReads += 1;
+        if (partReads === 1) return { parts: [], missing_part_numbers: [1] };
+        return { parts: [{ part_number: 1, etag: '"stored-etag"', size: file.size, confirmed: false }], missing_part_numbers: [] };
+      },
+      async getPartUrls() { return { parts: [{ part_number: 1, method: 'PUT' as const, url: 'https://storage.invalid/1', required_headers: {}, expires_at: new Date(Date.now() + 60_000).toISOString() }] }; },
+      async reportReceipt(_sessionId, partNumber, etag, size) { reported.push({ partNumber, etag, size }); return { part_number: partNumber, etag, size, confirmed: true as const }; },
+      async heartbeat() { return { session_id: 'session-1', last_activity_at: new Date().toISOString(), expires_at: new Date(Date.now() + 86_400_000).toISOString() }; },
+    },
+    async putPart() {
+      storagePuts += 1;
+      throw new UploadNetworkError('The response was lost after storage accepted the part.');
+    },
+  });
+
+  await controller.upload(file, 'Clip', new AbortController().signal);
+
+  assert.equal(storagePuts, 1, 'do not resend a part that storage confirms is already present');
+  assert.equal(partReads, 2, 'list storage parts again after an ambiguous PUT failure');
+  assert.deepEqual(reported, [{ partNumber: 1, etag: '"stored-etag"', size: file.size }]);
+});
+
+test('an absent part gets no more than three PUT attempts', async () => {
+  const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4', lastModified: 123 });
+  let partReads = 0;
+  let storagePuts = 0;
+  const controller = createUploadController({
+    hash: async () => 'a'.repeat(64),
+    loadDraft: () => null,
+    saveDraft: () => undefined,
+    api: {
+      async createSession() { return { video_id: 'video-1', session_id: 'session-1', state: 'UPLOADING', status_url: '/status', expires_at: new Date(Date.now() + 86_400_000).toISOString(), declared_size: file.size, part_size: 16_777_216, part_count: 1 }; },
+      async getSession() { throw new Error('not needed'); },
+      async getParts() { partReads += 1; return { parts: [], missing_part_numbers: [1] }; },
+      async getPartUrls() { return { parts: [{ part_number: 1, method: 'PUT' as const, url: 'https://storage.invalid/1', required_headers: {}, expires_at: new Date(Date.now() + 60_000).toISOString() }] }; },
+      async reportReceipt() { throw new Error('the storage never accepted a part'); },
+      async heartbeat() { return { session_id: 'session-1', last_activity_at: new Date().toISOString(), expires_at: new Date(Date.now() + 86_400_000).toISOString() }; },
+    },
+    async putPart() { storagePuts += 1; throw new UploadNetworkError('network failure'); },
+  });
+
+  await assert.rejects(controller.upload(file, 'Clip', new AbortController().signal), /network failure/);
+  assert.equal(storagePuts, 3);
+  assert.equal(partReads, 3, 'check storage before each retransmission; no lookup is needed after the final failed attempt');
+});
+
+test('resume surfaces an expired session without requesting URLs or uploading', async () => {
+  const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4', lastModified: 123 });
+  let partReads = 0;
+  let urlRequests = 0;
+  let storagePuts = 0;
+  const controller = createUploadController({
+    hash: async () => 'a'.repeat(64),
+    loadDraft: () => ({ request_key: 'key-1', title: 'Clip', filename: file.name, declared_size: file.size, last_modified: file.lastModified, identity_algorithm: 'sha256', identity_digest: 'a'.repeat(64), session_id: 'session-1' }),
+    saveDraft: () => undefined,
+    api: {
+      async createSession() { throw new Error('resume must not create another session'); },
+      async getSession(sessionId) { return { video_id: 'video-1', session_id: sessionId, state: 'UPLOADING', status_url: '/status', expires_at: new Date(Date.now() - 1_000).toISOString(), declared_size: file.size, part_size: 16_777_216, part_count: 1 }; },
+      async getParts() { partReads += 1; throw new UploadApiError(410, 'UPLOAD_EXPIRED', 'Upload session has expired.', false); },
+      async getPartUrls() { urlRequests += 1; return { parts: [] }; },
+      async reportReceipt() { throw new Error('not expected'); },
+      async heartbeat() { throw new Error('not expected'); },
+    },
+    async putPart() { storagePuts += 1; return { etag: 'etag' }; },
+  });
+
+  await assert.rejects(controller.resume(file, 'session-1', new AbortController().signal), /expired/);
+  assert.equal(partReads, 1);
+  assert.equal(urlRequests, 0);
+  assert.equal(storagePuts, 0);
 });

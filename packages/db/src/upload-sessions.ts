@@ -188,6 +188,50 @@ export async function listUploadPartReceipts(
   return rows.map((row) => ({ partNumber: Number(row.part_number), etag: row.etag, size: Number(row.size) }));
 }
 
+export async function reconcileUploadPartReceipts(
+  database: Database,
+  sessionId: string,
+  actualParts: Array<{ partNumber: number; etag: string; size: number }>,
+): Promise<void> {
+  await database.transaction(async (transaction) => {
+    const session = await transaction('upload_sessions').where({ id: sessionId }).forUpdate().first();
+    if (!session) throw new UploadSessionNotFoundError('Upload session was not found.');
+    const live = await transaction('upload_sessions').where({ id: sessionId, state: 'UPLOADING' })
+      .whereRaw('expires_at > clock_timestamp()').first();
+    if (!live) {
+      throw new UploadSessionUnavailableError('Upload session is not accepting part reconciliation.');
+    }
+
+    const count = Math.ceil(Number(session.declared_size) / Number(session.part_size));
+    const byNumber = new Map<number, { etag: string; size: number }>();
+    for (const part of actualParts) {
+      if (!Number.isInteger(part.partNumber) || part.partNumber < 1 || part.partNumber > count || byNumber.has(part.partNumber)) continue;
+      const expectedSize = part.partNumber < count
+        ? Number(session.part_size)
+        : Number(session.declared_size) - Number(session.part_size) * (count - 1);
+      if (part.size === expectedSize && part.etag && part.etag.length <= 1024) byNumber.set(part.partNumber, { etag: part.etag, size: part.size });
+    }
+
+    const receipts = await transaction('upload_parts').where({ session_id: sessionId }).select('part_number', 'etag', 'size');
+    const existing = new Map(receipts.map((receipt) => [Number(receipt.part_number), { etag: receipt.etag as string, size: Number(receipt.size) }]));
+    for (let partNumber = 1; partNumber <= count; partNumber += 1) {
+      const actual = byNumber.get(partNumber);
+      const receipt = existing.get(partNumber);
+      if (!actual) {
+        if (receipt) await transaction('upload_parts').where({ session_id: sessionId, part_number: partNumber }).delete();
+      } else if (!receipt) {
+        await transaction('upload_parts').insert({ session_id: sessionId, part_number: partNumber, etag: actual.etag, size: actual.size });
+      } else if (receipt.etag !== actual.etag || receipt.size !== actual.size) {
+        await transaction('upload_parts').where({ session_id: sessionId, part_number: partNumber }).update({
+          etag: actual.etag,
+          size: actual.size,
+          confirmed_at: transaction.raw('clock_timestamp()'),
+        });
+      }
+    }
+  });
+}
+
 export async function saveUploadPartReceipt(
   database: Database,
   sessionId: string,

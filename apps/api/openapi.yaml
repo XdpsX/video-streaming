@@ -178,7 +178,7 @@ paths:
         - $ref: '#/components/parameters/SessionId'
       responses:
         '200':
-          description: Actual stored parts; this read does not renew expiration or complete the upload.
+          description: Actual stored parts; valid current ETags and sizes reconcile persisted receipts under a live UPLOADING guard. This read does not renew expiration or complete the upload.
           content:
             application/json:
               schema:
@@ -274,12 +274,16 @@ components:
         identity_digest: { type: string, pattern: '^[a-f0-9]{64}$' }
     UploadSessionCreated:
       type: object
-      required: [video_id, session_id, state, status_url]
+      required: [video_id, session_id, state, status_url, expires_at, declared_size, part_size, part_count]
       properties:
         video_id: { type: string, format: uuid }
         session_id: { type: string, format: uuid }
-        state: { type: string, enum: [CREATING, UPLOADING] }
+        state: { type: string, enum: [CREATING, UPLOADING, COMPLETING, COMPLETED, EXPIRING, EXPIRED, FAILED] }
         status_url: { type: string, format: uri-reference }
+        expires_at: { type: string, format: date-time }
+        declared_size: { type: integer, minimum: 1, maximum: 500000000 }
+        part_size: { type: integer, const: 16777216 }
+        part_count: { type: integer, minimum: 1, maximum: 30 }
     Problem:
       type: object
       required: [type, title, status, code]

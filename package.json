@@ -17,15 +17,18 @@
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
-    "typecheck": "tsc --build",
+    "test:upload-browser": "node --env-file-if-exists=.env node_modules/@playwright/test/cli.js test --config=playwright.upload.config.ts",
+    "typecheck": "tsc --build && npm run typecheck:tests",
     "lint": "eslint .",
     "dev:api": "npm run dev --workspace apps/api",
     "dev:worker": "npm run dev --workspace apps/worker",
     "dev:web": "npm run dev --workspace apps/web",
-    "spike:storage": "node --env-file-if-exists=.env tools/storage-spike/server.mjs"
+    "spike:storage": "node --env-file-if-exists=.env tools/storage-spike/server.mjs",
+    "typecheck:tests": "tsc -p apps/api/tsconfig.test.json && tsc -p apps/worker/tsconfig.test.json && tsc -p apps/web/tsconfig.test.json && tsc -p packages/core/tsconfig.test.json && tsc -p packages/db/tsconfig.test.json && tsc -p packages/storage/tsconfig.test.json && tsc -p tsconfig.test.json"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@playwright/test": "1.65.0",
     "@types/express": "5.0.3",
     "@types/node": "24.10.1",
     "@types/pg": "8.23.1",

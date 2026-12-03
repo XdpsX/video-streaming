@@ -120,12 +120,12 @@ Xem [Nhật ký quyết định kỹ thuật](../04-decisions/technical-decision
 | D-04 | Ưu tiên local, không tốn chi phí cloud; tìm hiểu giả lập AWS | Đã thống nhất mục tiêu; cần kiểm tra tính khả thi |
 | D-05 | Xử lý video bất đồng bộ | Đã thống nhất |
 | D-06 | Chuyển mã, hai mức chất lượng và ABR | Đã thống nhất phạm vi MVP; thiết kế khởi đầu H.264/AAC + HLS VOD, chờ fixture/số đo để chốt encoder |
-| D-07 | Direct upload kết hợp multipart theo API S3, thử lại và resume sau reload | Đã thống nhất hướng; SeaweedFS local qua kiểm tra tương thích, resume và tài nguyên vẫn cần bằng chứng |
+| D-07 | Direct upload kết hợp multipart theo API S3, thử lại và resume sau reload | Đã thống nhất hướng; SeaweedFS đã qua kiểm tra, resume có bằng chứng browser local và đang chờ review độc lập; tài nguyên còn chưa đo |
 | D-08 | Phục hồi, idempotency, tiêu chí sẵn sàng và cleanup | Đã thống nhất hành vi MVP; thiết kế hiện tại dùng polling và ownership/reconciliation trong database, chưa triển khai |
 | D-09 | CDN hoặc mô phỏng cache trên local | Cache local là phần mở rộng tùy chọn; phân phối toàn cầu là bài tập thiết kế |
 | D-10 | SeaweedFS một node cho storage local | Chấp nhận cấu hình local đã thử; xem [bằng chứng storage](../05-implementation/experiments/local-runtime-and-storage.md) |
 
-Baseline hiện tại trong [lựa chọn công nghệ](../04-decisions/technology-selection.vi.md) gồm Node.js + TypeScript + Express và React + TypeScript + Vite; ADR-012 giữ lịch sử Python đã bị thay thế. Bảng ban đầu phía trên giữ bối cảnh thảo luận. SeaweedFS đạt các bài kiểm tra local; sửa đổi PostgreSQL admission đạt test hồi quy và đang chờ review độc lập. Chưa triển khai AWS S3/SQS thật hoặc có bằng chứng xử lý media.
+Baseline hiện tại trong [lựa chọn công nghệ](../04-decisions/technology-selection.vi.md) gồm Node.js + TypeScript + Express và React + TypeScript + Vite; ADR-012 giữ lịch sử Python đã bị thay thế. Bảng ban đầu phía trên giữ bối cảnh thảo luận. SeaweedFS đạt các bài kiểm tra local; sửa đổi PostgreSQL admission đã qua suite hồi quy và review độc lập. Chưa triển khai AWS S3/SQS thật hoặc có bằng chứng xử lý media.
 
 ## 6. Phát biểu bài toán
 

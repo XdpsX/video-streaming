@@ -16,6 +16,7 @@
     "test": "node --env-file-if-exists=../../.env --import tsx --test test/admission.test.ts test/migrations.test.ts test/upload-sessions.test.ts"
   },
   "dependencies": {
+    "@video-streaming/core": "*",
     "knex": "3.3.0",
     "pg": "8.23.1"
   }

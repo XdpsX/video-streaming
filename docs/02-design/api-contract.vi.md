@@ -16,7 +16,7 @@ Tiền tố API: `/api/v1`.
 
 | Method và đường dẫn | Mục đích / dữ liệu chính | Thành công |
 |---|---|---|
-| `POST /upload-sessions` | Tạo video/phiên và reservation; gửi tên hiển thị, tên file, kích thước byte, nhận diện file và header `Idempotency-Key` | `201` với video ID, session ID, trạng thái và URL theo dõi; phiên có thể còn CREATING |
+| `POST /upload-sessions` | Tạo video/phiên và reservation; gửi tên hiển thị, tên file, kích thước byte, nhận diện file và header `Idempotency-Key` | `201` với ID, trạng thái, URL theo dõi, thời hạn và geometry part do server tính; phiên có thể còn CREATING |
 | `GET /upload-sessions/{id}` | Đọc trạng thái phiên, hạn, kích thước part và liên kết thao tác còn được phép | `200`; không gia hạn phiên bằng thao tác đọc |
 | `POST /upload-sessions/{id}/part-urls` | Xin URL tạm cho danh sách part number hợp lệ, chỉ khi UPLOADING và còn hạn | `200` với URL, method, headers bắt buộc và thời điểm hết hạn cho từng part |
 | `PUT /upload-sessions/{id}/parts/{number}` | Báo nhận part: gửi ETag/kích thước; API đối chiếu storage trước khi ghi xác nhận. Không gửi byte video vào endpoint này | `200` với part đã xác nhận; lặp cùng receipt không tạo bản ghi mới |
@@ -63,7 +63,7 @@ Hai giây là khoảng polling ban đầu khi tab hiển thị, chưa phải s�
 - Transaction admission ghi video, session, key xác định `sources/{sessionId}/source` và một capacity token trước khi khởi tạo multipart trong storage. Lease owner theo database time kéo dài 120 giây bảo vệ bước khởi tạo. API liệt kê upload multipart có đúng source key trước khi tạo upload mới, nên replay có thể gắn lại upload sau khi mất response. Lời gọi storage ở ngoài transaction và có timeout hữu hạn.
 - Server tự tính số part từ part size 16 MiB và dung lượng khai báo. Mỗi lần chỉ cấp tối đa 10 URL; hạn URL không quá 300 giây hoặc thời gian còn lại của session. Browser chỉ gửi đồng thời tối đa hai PUT.
 - Chỉ nhận receipt nếu `ListParts` trả đúng ETag hiện tại và số byte, đồng thời size khớp giá trị server tính. Gửi lặp receipt giống nhau an toàn; receipt khác trả `422 INVALID_PART` để yêu cầu đối chiếu storage. Session hết hạn hoặc không ở `UPLOADING` không được cấp URL/nhận receipt.
-- GET session/parts không gia hạn expiration. Danh sách part phản ánh storage thật; part chỉ được đánh dấu confirmed khi receipt lưu trong DB khớp. Heartbeat gia hạn session `UPLOADING` còn hạn lên 24 giờ tính theo database time.
+- GET session/parts không gia hạn expiration. Danh sách part phản ánh storage thật và đồng bộ receipt hợp lệ theo ETag/kích thước hiện tại khi session còn `UPLOADING`; part sai kích thước hoặc không còn trong storage không được xác nhận. Heartbeat gia hạn session `UPLOADING` còn hạn lên 24 giờ tính theo database time.
 - URL ký dùng endpoint SeaweedFS mà browser truy cập được ngay lúc ký; API không sửa hostname của URL. CORS SeaweedFS cho phép các origin API/Vite đã cấu hình và expose `ETag`.
 
 Các thao tác này chưa complete multipart, tạo job, chạy FFmpeg hoặc đánh dấu video READY. Sau khi xác minh các part hiện có, UI vẫn giữ session ở trạng thái upload.

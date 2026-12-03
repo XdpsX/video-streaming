@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { after, before, afterEach, test } from 'node:test';
-import { migrateLatest, type Database } from '@video-streaming/db';
+import { createUploadRepository, migrateLatest, type Database } from '@video-streaming/db';
 import { createStorage, loadStorageConfig } from '@video-streaming/storage';
 import { createIsolatedDatabase } from '../../../packages/db/test/isolated-database.js';
 import { createApp } from '../src/app.js';
@@ -46,8 +46,12 @@ after(async () => {
   await dispose?.();
 });
 
-async function startApp(getStorageAvailableBytes = async () => 20 * 1024 ** 3): Promise<void> {
-  const app = createApp({ database, storage, getStorageAvailableBytes });
+async function startApp(availableBytes = async () => 20 * 1024 ** 3): Promise<void> {
+  const app = createApp({
+    database,
+    uploads: { repository: createUploadRepository(database), storage },
+    capacity: { availableBytes },
+  });
   server = createServer(app);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -72,7 +76,16 @@ async function createSession(key = randomUUID(), payload = createPayload()) {
     headers: { 'content-type': 'application/json', 'idempotency-key': key },
     body: JSON.stringify(payload),
   });
-  const body = await response.json() as { session_id?: string; video_id?: string; state?: string };
+  const body = await response.json() as {
+    session_id?: string;
+    video_id?: string;
+    state?: string;
+    status_url?: string;
+    expires_at?: string;
+    declared_size?: number;
+    part_size?: number;
+    part_count?: number;
+  };
   if (body.session_id) sessionIds.add(body.session_id);
   return { response, body };
 }
@@ -87,9 +100,28 @@ test('same-key replay returns one initialized session; a changed payload conflic
   assert.equal(first.body.state, 'UPLOADING');
   assert.equal(replay.response.status, 200);
   assert.equal(replay.body.session_id, first.body.session_id);
+  assert.deepEqual(Object.keys(first.body).sort(), ['declared_size', 'expires_at', 'part_count', 'part_size', 'session_id', 'state', 'status_url', 'video_id']);
+  assert.equal(first.body.status_url, `/api/v1/upload-sessions/${first.body.session_id}`);
+  assert.ok(Date.parse(first.body.expires_at ?? '') > 0);
   assert.equal(conflict.response.status, 409);
   assert.equal(await database('upload_sessions').count('* as count').first().then((row) => Number(row?.count)), 1);
   assert.equal(await database('capacity_tokens').where({ holder_type: 'session', holder_id: first.body.session_id }).count('* as count').first().then((row) => Number(row?.count)), 1);
+});
+
+test('same-key replay does not depend on a fresh storage capacity reading', async () => {
+  let reads = 0;
+  await startApp(async () => {
+    reads += 1;
+    if (reads > 1) throw new Error('capacity probe unavailable');
+    return 20 * 1024 ** 3;
+  });
+  const key = randomUUID();
+  const first = await createSession(key);
+  const replay = await createSession(key);
+  assert.equal(first.response.status, 201);
+  assert.equal(replay.response.status, 200);
+  assert.equal(replay.body.session_id, first.body.session_id);
+  assert.equal(reads, 1);
 });
 
 test('a sixth admission returns 503 without creating another session', async () => {
@@ -156,6 +188,12 @@ test('part URL and receipt operations validate storage ETag, size, duplicates an
   const replacementEtag = replacement.headers.get('etag');
   assert.ok(replacementEtag && replacementEtag !== etag);
   assert.equal((await report(replacementEtag, 16_777_216)).status, 422);
+  const reconciled = await fetch(`${baseUrl}/api/v1/upload-sessions/${sessionId}/parts`);
+  const reconciledBody = await reconciled.json() as { parts: Array<{ part_number: number; etag: string; confirmed: boolean }> };
+  assert.equal(reconciled.status, 200);
+  assert.deepEqual(reconciledBody.parts, [{ part_number: 1, etag: replacementEtag, size: 16_777_216, confirmed: true }]);
+  assert.equal((await database('upload_parts').where({ session_id: sessionId, part_number: 1 }).first())?.etag, replacementEtag);
+  assert.equal((await report(replacementEtag, 16_777_216)).status, 200);
   await database('upload_sessions').where({ id: sessionId }).update({ state: 'COMPLETING' });
   assert.equal((await fetch(`${baseUrl}/api/v1/upload-sessions/${sessionId}/part-urls`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ part_numbers: [1] }),

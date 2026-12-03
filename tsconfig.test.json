@@ -1,0 +1,14 @@
+{
+  "extends": "./apps/web/tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": [
+      "node",
+      "vite/client"
+    ]
+  },
+  "include": [
+    "tests/**/*.ts",
+    "playwright.upload.config.ts"
+  ]
+}

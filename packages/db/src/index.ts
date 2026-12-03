@@ -10,6 +10,7 @@ export {
   heartbeatUploadSession,
   listUploadPartReceipts,
   ownsUploadInitialization,
+  reconcileUploadPartReceipts,
   releaseUploadInitialization,
   renewUploadInitialization,
   saveUploadPartReceipt,
@@ -19,6 +20,7 @@ export {
   type UploadInitializationClaim,
   type UploadSessionRecord,
 } from './upload-sessions.js';
+export { createUploadRepository } from './upload-repository.js';
 
 export type Database = Knex;
 
@@ -78,6 +80,8 @@ export async function findUploadAdmission(
   return { videoId: existing.video_id, sessionId: existing.session_id, replayed: true };
 }
 
+export class InputValidationError extends Error {}
+
 export class IdempotencyConflictError extends Error {
   readonly code = 'IDEMPOTENCY_CONFLICT';
 }
@@ -103,19 +107,19 @@ function fingerprint(input: CreateUploadSessionInput): string {
 
 function validateAdmissionInput(input: CreateUploadSessionInput): void {
   if (!input.idempotencyKey.trim() || input.idempotencyKey.length > 200) {
-    throw new TypeError('Idempotency key must contain 1–200 characters.');
+    throw new InputValidationError('Idempotency key must contain 1–200 characters.');
   }
   if (!input.title.trim() || input.title.length > 120) {
-    throw new TypeError('Title must contain 1–120 characters.');
+    throw new InputValidationError('Title must contain 1–120 characters.');
   }
   if (!input.filename.trim() || input.filename.length > 255) {
-    throw new TypeError('Filename must contain 1–255 characters.');
+    throw new InputValidationError('Filename must contain 1–255 characters.');
   }
   if (!Number.isSafeInteger(input.declaredSize) || input.declaredSize < 1 || input.declaredSize > 500_000_000) {
-    throw new TypeError('Declared size must be between 1 and 500,000,000 bytes.');
+    throw new InputValidationError('Declared size must be between 1 and 500,000,000 bytes.');
   }
   if (input.identityAlgorithm !== 'sha256' || !/^[a-f0-9]{64}$/.test(input.identityDigest)) {
-    throw new TypeError('File identity must be a lowercase SHA-256 digest.');
+    throw new InputValidationError('File identity must be a lowercase SHA-256 digest.');
   }
 }
 
@@ -216,7 +220,7 @@ export async function claimNextQueuedJob(
   leaseSeconds = 30,
 ): Promise<ClaimedJob | null> {
   if (!Number.isInteger(leaseSeconds) || leaseSeconds < 1 || leaseSeconds > 300) {
-    throw new TypeError('Execution lease must be between 1 and 300 seconds.');
+    throw new InputValidationError('Execution lease must be between 1 and 300 seconds.');
   }
 
   return database.transaction(async (transaction) => {

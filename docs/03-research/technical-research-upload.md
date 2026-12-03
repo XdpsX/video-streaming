@@ -2,7 +2,7 @@
 
 **Documentation checked:** 2026-12-01.
 
-**Status:** This research records the candidate comparison and upload model. A local SeaweedFS `4.55` configuration has since passed the recorded Chrome multipart, ETag/CORS, byte-integrity, tampered/expired URL and restart-persistence checks. Browser resume after reload, abort/recovery, and resource behavior remain unverified; see the [experiment record](../05-implementation/experiments/local-runtime-and-storage.md).
+**Status:** This research records the candidate comparison and upload model. A local SeaweedFS `4.55` configuration has passed recorded Chrome multipart, ETag/CORS, byte-integrity, tampered/expired URL and restart-persistence checks. Reload/resume has separate local Chrome/PostgreSQL/SeaweedFS evidence and awaits independent review; abort/recovery and resource behavior remain unverified. See the [resume experiment](../05-implementation/experiments/upload-resume.md).
 
 Related: [FR-01, FR-02 and upload policies](../01-context/requirements-and-constraints.md). [Vietnamese version](technical-research-upload.vi.md).
 
@@ -32,7 +32,7 @@ This early research flow is background; the current [API contract](../02-design/
 1. The client requests a session; the backend checks declared size and admission capacity, creates an application session ID and a storage multipart upload ID.
 2. The backend signs URLs for permitted session parts. The client sends part bytes only to storage.
 3. The backend persists session information; the client retains the session ID for rediscovery after reload. Track confirmed part numbers and ETags, reconciling with storage as needed. Do not assume ETags are content checksums.
-4. After interruption, the client rediscovers the session and confirmed parts through the backend, then sends missing parts. The MVP may ask the user to reselect the same file after reload; settle this UX before implementation and verify file identity beyond its name.
+4. After interruption, the client rediscovers the session and confirmed parts through the backend, then sends missing parts. The implemented MVP asks the user to reselect the file after reload and verifies its full-file SHA-256 before resuming.
 5. The client requests completion; the backend validates the part list and calls CompleteMultipartUpload itself. The API requires corresponding part numbers and ETags. [CompleteMultipartUpload documentation](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CompleteMultipartUpload.html).
 6. The backend verifies the completed object, validates actual media before transcoding and records durable work in PostgreSQL. The transaction and recovery rules are in the [data/state design](../02-design/data-and-states.md); implementation findings remain open.
 7. If storage completes before the backend records success, recovery must check the object before repeating completion or creating work; a client callback is not the only evidence.

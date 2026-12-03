@@ -1,10 +1,5 @@
 import { Router, type RequestHandler } from 'express';
-import {
-  CapacityFullError,
-  findUploadAdmission,
-  IdempotencyConflictError,
-  type CreateUploadSessionInput,
-} from '@video-streaming/db';
+import type { CreateUploadSessionInput, StorageCapacity, UploadSessionDetails } from '@video-streaming/core';
 import {
   createPartUrls,
   createUploadSession,
@@ -16,10 +11,19 @@ import {
 } from '@video-streaming/core';
 import { problem } from '../middleware/problems.js';
 
-const MIN_STORAGE_HEADROOM_BYTES = 10 * 1024 ** 3;
+export type UploadRouteDependencies = UploadDependencies & { capacity: StorageCapacity };
 
-export interface UploadRouteDependencies extends UploadDependencies {
-  getStorageAvailableBytes: () => Promise<number>;
+function presentUploadSession(session: UploadSessionDetails) {
+  return {
+    video_id: session.videoId,
+    session_id: session.sessionId,
+    state: session.state,
+    status_url: `/api/v1/upload-sessions/${session.sessionId}`,
+    expires_at: session.expiresAt.toISOString(),
+    declared_size: session.declaredSize,
+    part_size: session.partSize,
+    part_count: session.partCount,
+  };
 }
 
 function objectBody(value: unknown): Record<string, unknown> {
@@ -57,36 +61,21 @@ function sessionId(request: Parameters<RequestHandler>[0]): string {
 
 export function createUploadRouter(dependencies: UploadRouteDependencies): Router {
   const router = Router();
-  const { database, storage, getStorageAvailableBytes } = dependencies;
-  const serviceDependencies = { database, storage };
+  const { capacity, ...serviceDependencies } = dependencies;
 
   router.post('/upload-sessions', async (request, response, next) => {
     try {
       const input = parseCreateInput(request.body, request.get('Idempotency-Key'));
-      const existing = await findUploadAdmission(database, input);
-      if (!existing) {
-        let freeBytes: number;
-        try {
-          freeBytes = await getStorageAvailableBytes();
-        } catch {
-          throw problem(503, 'STORAGE_UNAVAILABLE', 'Storage volume free space could not be verified.', true);
-        }
-        if (!Number.isFinite(freeBytes) || freeBytes < MIN_STORAGE_HEADROOM_BYTES) {
-          throw problem(503, 'STORAGE_UNAVAILABLE', 'At least 10 GiB of free storage volume space is required for intake.', true);
-        }
-      }
-      const result = await createUploadSession({ ...serviceDependencies, input });
-      response.status(result.replayed ? 200 : 201).json(result.view);
+      const result = await createUploadSession({ ...serviceDependencies, capacity, input });
+      response.status(result.replayed ? 200 : 201).json(presentUploadSession(result));
     } catch (error) {
-      if (error instanceof CapacityFullError) next(problem(503, 'CAPACITY_FULL', error.message, true));
-      else if (error instanceof IdempotencyConflictError) next(problem(409, 'IDEMPOTENCY_CONFLICT', error.message));
-      else next(error);
+      next(error);
     }
   });
 
   router.get('/upload-sessions/:sessionId', async (request, response, next) => {
     try {
-      response.status(200).json(await getUploadSession({ ...serviceDependencies, sessionId: sessionId(request) }));
+      response.status(200).json(presentUploadSession(await getUploadSession({ ...serviceDependencies, sessionId: sessionId(request) })));
     } catch (error) { next(error); }
   });
 

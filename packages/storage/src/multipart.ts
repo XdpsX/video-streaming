@@ -65,28 +65,28 @@ export function createUploadStorage(config: StorageConfig): UploadStorage {
   const internalClient = new S3Client({ ...common, endpoint: config.internalEndpoint });
   const browserClient = new S3Client({ ...common, endpoint: config.browserEndpoint });
 
-  async function send<T>(client: S3Client, command: unknown, signal?: AbortSignal): Promise<T> {
-    return await client.send(command as never, { abortSignal: boundedSignal(signal, config.requestTimeoutMs) }) as T;
+  function requestOptions(signal?: AbortSignal) {
+    return { abortSignal: boundedSignal(signal, config.requestTimeoutMs) };
   }
 
   return {
     bucket: config.bucket,
     async ensureBucket(signal) {
       try {
-        await send(internalClient, new HeadBucketCommand({ Bucket: config.bucket }), signal);
+        await internalClient.send(new HeadBucketCommand({ Bucket: config.bucket }), requestOptions(signal));
       } catch (error) {
         const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
         const name = (error as { name?: string }).name;
         if (status !== 404 && name !== 'NotFound' && name !== 'NoSuchBucket') throw error;
         try {
-          await send(internalClient, new CreateBucketCommand({ Bucket: config.bucket }), signal);
+          await internalClient.send(new CreateBucketCommand({ Bucket: config.bucket }), requestOptions(signal));
         } catch (createError) {
           const createStatus = (createError as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
           const createName = (createError as { name?: string }).name;
           if (createStatus !== 409 && createName !== 'BucketAlreadyOwnedByYou') throw createError;
         }
       }
-      await send(internalClient, new PutBucketCorsCommand({
+      await internalClient.send(new PutBucketCorsCommand({
         Bucket: config.bucket,
         CORSConfiguration: {
           CORSRules: [{
@@ -97,11 +97,10 @@ export function createUploadStorage(config: StorageConfig): UploadStorage {
             MaxAgeSeconds: 300,
           }],
         },
-      }), signal);
+      }), requestOptions(signal));
     },
     async createMultipart({ bucket, key, contentType, signal }) {
-      const result = await send<{ UploadId?: string }>(internalClient,
-        new CreateMultipartUploadCommand({ Bucket: bucket, Key: key, ContentType: contentType }), signal);
+      const result = await internalClient.send(new CreateMultipartUploadCommand({ Bucket: bucket, Key: key, ContentType: contentType }), requestOptions(signal));
       if (!result.UploadId) throw new Error('Storage returned no multipart upload ID.');
       return { uploadId: result.UploadId };
     },
@@ -110,17 +109,12 @@ export function createUploadStorage(config: StorageConfig): UploadStorage {
       let keyMarker: string | undefined;
       let uploadIdMarker: string | undefined;
       for (;;) {
-        const result = await send<{
-          IsTruncated?: boolean;
-          NextKeyMarker?: string;
-          NextUploadIdMarker?: string;
-          Uploads?: Array<{ Key?: string; UploadId?: string; Initiated?: Date }>;
-        }>(internalClient, new ListMultipartUploadsCommand({
+        const result = await internalClient.send(new ListMultipartUploadsCommand({
           Bucket: bucket,
           Prefix: key,
           KeyMarker: keyMarker,
           UploadIdMarker: uploadIdMarker,
-        }), signal);
+        }), requestOptions(signal));
         for (const upload of result.Uploads ?? []) {
           if (upload.Key === key && upload.UploadId) matches.push({ uploadId: upload.UploadId, initiatedAt: upload.Initiated });
         }
@@ -137,11 +131,7 @@ export function createUploadStorage(config: StorageConfig): UploadStorage {
       const parts: MultipartPart[] = [];
       let partNumberMarker: string | undefined;
       for (;;) {
-        const result = await send<{
-          IsTruncated?: boolean;
-          NextPartNumberMarker?: number;
-          Parts?: Array<{ PartNumber?: number; ETag?: string; Size?: number }>;
-        }>(internalClient, new ListPartsCommand({ Bucket: bucket, Key: key, UploadId: uploadId, PartNumberMarker: partNumberMarker }), signal);
+        const result = await internalClient.send(new ListPartsCommand({ Bucket: bucket, Key: key, UploadId: uploadId, PartNumberMarker: partNumberMarker }), requestOptions(signal));
         for (const part of result.Parts ?? []) {
           if (!part.PartNumber || part.Size === undefined) throw new Error('Storage returned a malformed uploaded-part record.');
           parts.push({ partNumber: part.PartNumber, etag: requiredEtag(part.ETag), size: part.Size });
@@ -174,29 +164,28 @@ export function createUploadStorage(config: StorageConfig): UploadStorage {
         throw new TypeError('Multipart completion requires contiguous part numbers starting at one and non-empty ETags.');
       }
       const completedParts: CompletedPart[] = sorted.map(({ partNumber, etag }) => ({ PartNumber: partNumber, ETag: etag }));
-      await send(internalClient, new CompleteMultipartUploadCommand({
+      await internalClient.send(new CompleteMultipartUploadCommand({
         Bucket: bucket,
         Key: key,
         UploadId: uploadId,
         MultipartUpload: { Parts: completedParts },
-      }), signal);
+      }), requestOptions(signal));
     },
     async headSource({ bucket, key, signal }) {
-      const result = await send<{ ContentLength?: number; ETag?: string; Metadata?: Record<string, string> }>(
-        internalClient, new HeadObjectCommand({ Bucket: bucket, Key: key }), signal);
+      const result = await internalClient.send(new HeadObjectCommand({ Bucket: bucket, Key: key }), requestOptions(signal));
       if (result.ContentLength === undefined) throw new Error('Storage object has no content length.');
       return { contentLength: result.ContentLength, etag: result.ETag, metadata: result.Metadata ?? {} };
     },
     async readSource({ bucket, key, signal }) {
-      const result = await send<{ Body?: Readable }>(internalClient, new GetObjectCommand({ Bucket: bucket, Key: key }), signal);
-      if (!result.Body) throw new Error('Storage returned an empty object body.');
+      const result = await internalClient.send(new GetObjectCommand({ Bucket: bucket, Key: key }), requestOptions(signal));
+      if (!(result.Body instanceof Readable)) throw new Error('Storage returned no Node readable object body.');
       return result.Body;
     },
     async abortMultipart({ bucket, key, uploadId, signal }) {
-      await send(internalClient, new AbortMultipartUploadCommand({ Bucket: bucket, Key: key, UploadId: uploadId }), signal);
+      await internalClient.send(new AbortMultipartUploadCommand({ Bucket: bucket, Key: key, UploadId: uploadId }), requestOptions(signal));
     },
     async deleteSource({ bucket, key, signal }) {
-      await send(internalClient, new DeleteObjectCommand({ Bucket: bucket, Key: key }), signal);
+      await internalClient.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }), requestOptions(signal));
     },
     destroy() {
       internalClient.destroy();

@@ -6,8 +6,19 @@ export {
   heartbeat,
   initializeUploadSession,
   reportPartReceipt,
-  UploadApiError,
   type CreateUploadSessionResult,
-  type UploadDependencies,
-  type UploadSessionView,
+  type UploadSessionDetails,
 } from './uploads.js';
+export { UploadDomainError, type UploadErrorCode } from './uploads/errors.js';
+export type {
+  CreateUploadSessionInput,
+  StorageCapacity,
+  UploadAdmission,
+  UploadDependencies,
+  UploadInitializationClaim,
+  UploadRepository,
+  UploadSessionRecord,
+  UploadSessionState,
+  UploadStoragePort,
+  StoredPartReceipt,
+} from './uploads/contracts.js';

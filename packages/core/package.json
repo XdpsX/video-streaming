@@ -12,10 +12,6 @@
   },
   "scripts": {
     "build": "tsc -b",
-    "test": "node --env-file-if-exists=../../.env --import tsx --test test/uploads.test.ts"
-  },
-  "dependencies": {
-    "@video-streaming/db": "*",
-    "@video-streaming/storage": "*"
+    "test": "node --env-file-if-exists=../../.env --import tsx --test test/*.test.ts"
   }
 }

@@ -1,13 +1,13 @@
 import express, { type Express } from 'express';
 import type { Database } from '@video-streaming/db';
-import type { UploadStorage } from '@video-streaming/storage';
+import type { StorageCapacity, UploadDependencies } from '@video-streaming/core';
 import { assignRequestId, problem, problemHandler } from './middleware/problems.js';
 import { createUploadRouter } from './routes/uploads.js';
 
 export interface AppDependencies {
   database: Database;
-  storage: UploadStorage;
-  getStorageAvailableBytes: () => Promise<number>;
+  uploads: UploadDependencies;
+  capacity: StorageCapacity;
   webDirectory?: string;
 }
 
@@ -30,7 +30,7 @@ export function createApp(dependencies: AppDependencies): Express {
     }
   });
 
-  app.use('/api/v1', createUploadRouter(dependencies));
+  app.use('/api/v1', createUploadRouter({ ...dependencies.uploads, capacity: dependencies.capacity }));
   if (dependencies.webDirectory) {
     app.use(express.static(dependencies.webDirectory, { index: 'index.html', fallthrough: true, dotfiles: 'deny' }));
   }

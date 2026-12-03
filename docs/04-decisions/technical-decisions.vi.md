@@ -36,7 +36,7 @@ Agent chịu trách nhiệm nghiên cứu, đề xuất, triển khai và kiểm
 | ADR-013 | Node.js + TypeScript + Express | Backend đã chốt; pin thư viện database đã ghi, tích hợp rộng còn thiếu |
 | ADR-014 | Tổ chức docs theo nhóm và Mermaid dùng chung | Đã tổ chức tài liệu |
 | ADR-015 | Vòng đời tài liệu bền vững | Đã chốt |
-| ADR-016 | Frontend React + TypeScript + Vite | Đã chọn triển khai; UI chưa được làm |
+| ADR-016 | Frontend React + TypeScript + Vite | Đã chọn; UI upload ban đầu và resume sau reload đã triển khai, resume chờ review độc lập |
 
 Các mục giữ lại phương án và quyết định qua thời gian. ADR-012 là lịch sử đã được thay thế; ADR-013 ghi stack backend, ADR-015 quy định vòng đời docs, ADR-016 ghi lựa chọn frontend. Trạng thái lựa chọn và bằng chứng triển khai là hai thông tin riêng.
 
@@ -64,9 +64,9 @@ Các mục giữ lại phương án và quyết định qua thời gian. ADR-012
 
 **Vì sao chưa chọn các hướng khác:** baseline chưa đáp ứng resume đã chốt; API tự xây kéo theo tự thiết kế giao thức; tus là lựa chọn resumable hợp lệ nhưng hiện ưu tiên học multipart của storage. Đây là ưu tiên học tập, chưa có benchmark chứng minh hướng nào nhanh hơn.
 
-**Đánh đổi:** thêm quản lý phiên, URL tạm, CORS và nhất quán storage/database. Multipart không tự giải quyết resume sau reload. Cách chọn lại file và xác minh đúng file còn mở.
+**Đánh đổi:** thêm quản lý phiên, URL tạm, CORS và nhất quán storage/database. Multipart không tự giải quyết resume sau reload. Sau khi mất phản hồi tạo phiên, UI khôi phục title và request key đã lưu; xác minh nội dung file chọn lại bằng SHA-256 toàn file; đối chiếu storage sau PUT không rõ kết quả trước khi retry. Các sửa đổi này đang chờ review độc lập lại.
 
-**Kiểm chứng:** ngắt/reload rồi chỉ gửi phần thiếu; mất phản hồi complete vẫn nhận ra object đã hoàn tất. **Xem xét lại:** storage local không đáp ứng hoặc chi phí tích hợp vượt quỹ thời gian. [Nghiên cứu và nguồn](../03-research/technical-research-upload.vi.md).
+**Kiểm chứng:** Chrome local xác nhận ngắt/reload chỉ gửi phần thiếu và đối soát storage tìm thấy part đã PUT thành công nhưng mất response. Mất response complete vẫn chưa kiểm chứng. **Xem xét lại:** storage local không đáp ứng hoặc chi phí tích hợp vượt quỹ thời gian. [Nghiên cứu và nguồn](../03-research/technical-research-upload.vi.md) và [bằng chứng resume](../05-implementation/experiments/upload-resume.md).
 
 ## ADR-003 — SeaweedFS để kiểm chứng local
 
@@ -74,13 +74,13 @@ Các mục giữ lại phương án và quyết định qua thời gian. ADR-012
 
 **Phương án đã đối chiếu:** LocalStack, SeaweedFS, Adobe S3Mock và Moto.
 
-**Lựa chọn hiện tại:** SeaweedFS 4.55 một node với volume local bền vững cho storage của project. Các kiểm tra Chrome đã ghi nhận multipart ba phần, ETag/CORS, byte/SHA-256 khớp, URL bị sửa/hết hạn bị từ chối và object còn sau restart. Bằng chứng áp dụng cho cấu hình đã thử; chưa chứng minh resume sau reload, giới hạn tài nguyên hay mọi hành vi S3. Xem [thực nghiệm storage](../05-implementation/experiments/local-runtime-and-storage.md).
+**Lựa chọn hiện tại:** SeaweedFS 4.55 một node với volume local bền vững cho storage của project. Các kiểm tra Chrome đã ghi nhận multipart ba phần, ETag/CORS, byte/SHA-256 khớp, URL bị sửa/hết hạn bị từ chối và object còn sau restart. Bằng chứng resume riêng bao gồm reload/chọn lại và đối soát part trên cấu hình local này; giới hạn tài nguyên và mọi hành vi S3 vẫn chưa được kiểm chứng. Xem [thực nghiệm storage](../05-implementation/experiments/local-runtime-and-storage.md) và [bằng chứng resume](../05-implementation/experiments/upload-resume.md).
 
 **Vì sao chưa ưu tiên các hướng khác:** bảng gói LocalStack hiện không có local persistence trong Hobby; S3Mock không kiểm tra chữ ký/thời hạn URL và không chính thức hỗ trợ tái dùng dữ liệu qua restart; persistence của Moto chưa được xác minh. Không coi việc chưa xác minh là bằng chứng Moto không làm được.
 
 **Đánh đổi:** tương thích API S3 không đồng nghĩa tái hiện toàn bộ AWS; thêm một dịch vụ và phải đo tài nguyên thực tế.
 
-**Còn cần kiểm chứng:** resume browser sau reload, abort/recovery và đo tài nguyên. **Xem xét lại:** các bài thử này không đạt hoặc cấu hình vượt khả năng máy/quỹ thời gian. [Nghiên cứu](../03-research/technical-research-upload.vi.md).
+**Còn cần kiểm chứng:** review độc lập resume browser, abort/recovery và đo tài nguyên. **Xem xét lại:** các bài thử này không đạt hoặc cấu hình vượt khả năng máy/quỹ thời gian. [Nghiên cứu](../03-research/technical-research-upload.vi.md).
 
 ## ADR-004 — Đề xuất bảng job PostgreSQL
 
@@ -243,3 +243,15 @@ Các mục giữ lại phương án và quyết định qua thời gian. ADR-012
 **Phương án/lý do:** vanilla TypeScript ít dependency hơn nhưng tự điều phối DOM/state nhiều hơn; Vue cũng phù hợp; Angular chưa có mục tiêu học riêng. Mô hình component/state của React phù hợp UI upload và trạng thái dự kiến. Đây là đánh giá phù hợp, không phải benchmark hay kết luận React luôn tốt hơn. Chưa cần Next.js/SSR, Redux hoặc bộ UI component nếu chưa có nhu cầu thực tế.
 
 **Trạng thái/kiểm chứng:** lựa chọn đã chốt; hiện chưa cài dependency React và chưa có UI behavior. Chỉ chọn phiên bản hỗ trợ tương thích và pin manifest/lockfile sau khi đạt cổng database trước đó. Kiểm tra hash không chặn UI thread và dùng bộ nhớ hữu hạn; dọn đúng tài nguyên player khi lifecycle thay đổi.
+
+## ADR-017 — Trách nhiệm layer rõ và đảo ngược phụ thuộc từng phần
+
+**Bài toán:** chia workspace đã hữu ích, nhưng intake policy nằm ở route, core phụ thuộc DB cụ thể và lỗi mang HTTP, wrapper làm mất kiểm tra kiểu, orchestration browser gộp nhiều việc khiến trách nhiệm chưa thống nhất. Người dùng muốn tham khảo open source và áp dụng SOLID/pattern phù hợp.
+
+**Quyết định:** giữ stack/workspace hiện có. Quy định trách nhiệm và phụ thuộc trong [tổ chức code](../02-design/code-organization.vi.md), từng bước tách nghiệp vụ ứng dụng qua contract persistence/storage/capacity nhỏ do application sở hữu. Bootstrap nối adapter cụ thể. Áp dụng SRP, khả năng thay thế theo contract, interface segregation và dependency inversion bằng hàm/composition; giữ factory/adapter hiện có. Repository dùng thao tác domain nguyên tử, chuyển trạng thái có kiểu rõ.
+
+**Phương án/lý do:** chỉ sửa style vẫn giữ coupling quan sát được; full DDD/Clean Architecture framework, generic CRUD base class, DI container tăng độ phức tạp chưa có yêu cầu. Phân lớp nhỏ giải quyết ranh giới hiện tại trong thời gian hai tuần. [Nguồn chính đã đọc và giới hạn](../02-design/code-organization.vi.md#nguồn-open-source-và-giới-hạn) cung cấp tham khảo cho đánh giá này, không phải template bê nguyên sang.
+
+**Đánh đổi:** thêm một ít contract/mapping và regression check. Giữ transaction/ownership tường minh; repository không được chia nhỏ thay đổi reservation nguyên tử hoặc giấu storage I/O trong transaction. Không kéo theo CQRS/event sourcing/saga framework, DBMS mới, đổi framework hoặc thêm runtime service.
+
+**Trạng thái/kiểm chứng:** đã ghi hướng tổ chức; chưa chuyển đổi code. Sửa finding type safety/lỗi/khả năng đọc trước, review độc lập rồi mới chuyển ranh giới backend. Typecheck source và test; giữ PostgreSQL/storage/browser thật cho hành vi tương ứng. Chỉ xét thêm abstraction khi có yêu cầu cụ thể.

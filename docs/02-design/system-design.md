@@ -1,6 +1,6 @@
 # System Design — Initial Synthesis
 
-**Status:** Express runs liveness/readiness and the initial upload-session/part/heartbeat routes. PostgreSQL admission, a SeaweedFS S3 adapter and a minimal React direct uploader have passed initial real Chrome, PostgreSQL and SeaweedFS checks; independent review is pending. Resume, completion, processing, playback and publication remain intended design. See [progress](../05-implementation/progress.md), [storage evidence](../05-implementation/experiments/local-runtime-and-storage.md), [database correction evidence](../05-implementation/experiments/database-admission-corrections.md) and [initial upload evidence](../05-implementation/experiments/upload-initial-upload.md).
+**Status:** Express runs liveness/readiness and upload-session/part/heartbeat routes. PostgreSQL admission and receipt reconciliation, the SeaweedFS S3 adapter, direct browser upload and reload/resume have passed local PostgreSQL, SeaweedFS and Chrome checks; two resume review findings have regression fixes and await independent re-review. Completion, processing, playback and publication remain intended design. See [progress](../05-implementation/progress.md), [storage evidence](../05-implementation/experiments/local-runtime-and-storage.md), [database correction evidence](../05-implementation/experiments/database-admission-corrections.md), [initial upload evidence](../05-implementation/experiments/upload-initial-upload.md) and [resume evidence](../05-implementation/experiments/upload-resume.md).
 
 [Requirements](../01-context/requirements-and-constraints.md) · [Decision log](../04-decisions/technical-decisions.md) · [Vietnamese version](system-design.vi.md).
 
@@ -10,7 +10,7 @@ See the shared [architecture and flow diagrams](diagrams.md). Media delivery is 
 
 | Role | Responsibility | Current technology status |
 |---|---|---|
-| Web page | Upload, resume, status and playback UI | React + TypeScript + Vite now hashes in a Web Worker and uploads parts directly; reload/resume is not yet accepted |
+| Web page | Upload, resume, status and playback UI | React + TypeScript + Vite hashes in a Web Worker, restores saved create payload after reload, reconciles ambiguous PUTs before retry and resumes by rehashing the reselected file; independent re-review is pending |
 | Backend API | HTTP coordination, validation, status and published-media reads | Node.js + TypeScript + Express exposes initial upload coordination routes; completion and media reads are unimplemented |
 | Durable data store | Video/session/job records | PostgreSQL 18.6 and Knex admission, ownership and receipt code exist; job/complete lifecycle is not implemented |
 | Object storage | Source/output bytes | SeaweedFS 4.55 S3 adapter supports multipart initiation, part validation/listing, signing and source streaming; initial browser upload passed CORS/ETag and receipt checks |
@@ -21,7 +21,7 @@ These are logical responsibilities, not a request for extra services. The API an
 
 ### Planned frontend boundaries
 
-Use React components to render screens and current state. The initial upload UI uses an upload module for bounded retries and at most two concurrent part PUTs; it calculates full-file identity incrementally in a browser Web Worker with bounded memory. Reload/reselection identity checks and a player module remain later work. This browser Web Worker is neither the backend media worker nor a Node.js `worker_threads` process.
+Use React components to render screens and current state. The upload module uses bounded retries and at most two concurrent part PUTs; it calculates full-file identity incrementally in a browser Web Worker with bounded memory. On reload, the user reselects the file; the client restores the saved title and request key, verifies full-file SHA-256, checks durable session state and actual storage parts, then sends only missing parts. File modification time is metadata, not content identity. After an ambiguous PUT failure, the client settles sibling requests and reconciles actual storage before retrying; a valid stored part is reported without retransmission. A player module remains later work. This browser Web Worker is neither the backend media worker nor a Node.js `worker_threads` process.
 
 ## 2. A video's journey
 
@@ -90,8 +90,8 @@ Reconciliation is a lightweight periodic application/worker task, not automatica
 ## 6. Remaining design and verification work
 
 - Current [technology baseline](../04-decisions/technology-selection.md): Node.js/TypeScript API/worker, Express API, PostgreSQL metadata/jobs; no second DBMS/microservices required by current needs.
-- The claim and migration-rollback fixes passed independent review. Initial upload passed real browser evidence; independent implementation review is the next gate before resume work.
-- Recorded browser checks verified storage multipart, CORS/ETag, signature/expiry rejection and restart persistence. Resume-after-reload and resource measurements remain unverified; media behavior is not tested yet.
+- The claim and migration-rollback fixes passed independent review. Initial upload and reload/resume have real browser evidence; both resume review corrections await independent re-review before completion work.
+- Recorded browser checks verified storage multipart, CORS/ETag, signature/expiry rejection, restart persistence and resume after reload. The resume test injects an expired-URL response at the browser boundary; it does not prove SeaweedFS expiry handling for that flow. Completion, resource measurements and media behavior remain unverified.
 - Implement and verify the selected publication-checked API streaming route for published output. A directly readable bucket/prefix requires separate staging protection; hiding a URL alone is insufficient.
 - Complete the OpenAPI contract before implementing each route; test the initial media/worker timing defaults and disk admission limits against real fixtures/resources.
 - Measure baseline before adopting numerical acceptance thresholds; performance is not demonstrated yet.

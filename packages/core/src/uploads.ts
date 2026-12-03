@@ -1,93 +1,61 @@
-import {
-  attachStorageUpload,
-  CapacityFullError,
-  claimUploadInitialization,
-  createUploadAdmission,
-  getDatabaseNow,
-  getUploadSessionRecord,
-  heartbeatUploadSession,
-  listUploadPartReceipts,
-  releaseUploadInitialization,
-  renewUploadInitialization,
-  saveUploadPartReceipt,
-  UploadPartConflictError,
-  UploadSessionNotFoundError,
-  UploadSessionUnavailableError,
-  type CreateUploadSessionInput,
-  type Database,
-  type UploadSessionRecord,
-} from '@video-streaming/db';
-import type { UploadStorage } from '@video-streaming/storage';
+import { UploadDomainError } from './uploads/errors.js';
+import type {
+  CreateUploadSessionInput,
+  UploadDependencies,
+  UploadSessionRecord,
+  StorageCapacity,
+  UploadSessionState,
+} from './uploads/contracts.js';
 
-export class UploadApiError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string, readonly retryable = false) {
-    super(message);
-  }
+const MIN_STORAGE_HEADROOM_BYTES = 10 * 1024 ** 3;
+
+export interface UploadSessionDetails {
+  videoId: string;
+  sessionId: string;
+  state: UploadSessionState;
+  expiresAt: Date;
+  declaredSize: number;
+  partSize: number;
+  partCount: number;
 }
 
-export interface UploadSessionView {
-  video_id: string;
-  session_id: string;
-  state: string;
-  status_url: string;
-  expires_at: string;
-  declared_size: number;
-  part_size: number;
-  part_count: number;
-}
-
-export interface CreateUploadSessionResult {
-  view: UploadSessionView;
+export interface CreateUploadSessionResult extends UploadSessionDetails {
   replayed: boolean;
 }
 
-export interface UploadDependencies {
-  database: Database;
-  storage: UploadStorage;
-}
-
-function publicView(record: UploadSessionRecord): UploadSessionView {
+function sessionDetails(record: UploadSessionRecord): UploadSessionDetails {
   return {
-    video_id: record.videoId,
-    session_id: record.sessionId,
+    videoId: record.videoId,
+    sessionId: record.sessionId,
     state: record.state,
-    status_url: `/api/v1/upload-sessions/${record.sessionId}`,
-    expires_at: record.expiresAt.toISOString(),
-    declared_size: record.declaredSize,
-    part_size: record.partSize,
-    part_count: record.partCount,
+    expiresAt: record.expiresAt,
+    declaredSize: record.declaredSize,
+    partSize: record.partSize,
+    partCount: record.partCount,
   };
 }
 
-function translateDatabaseError(error: unknown): never {
-  if (error instanceof UploadSessionNotFoundError) throw new UploadApiError(404, 'NOT_FOUND', error.message);
-  if (error instanceof UploadSessionUnavailableError) throw new UploadApiError(409, 'INVALID_STATE', error.message);
-  if (error instanceof UploadPartConflictError) throw new UploadApiError(422, 'INVALID_PART', error.message);
-  if (error instanceof CapacityFullError) throw new UploadApiError(503, 'CAPACITY_FULL', error.message, true);
-  throw error;
-}
-
-async function requireSession(database: Database, sessionId: string): Promise<UploadSessionRecord> {
-  const record = await getUploadSessionRecord(database, sessionId);
-  if (!record) throw new UploadApiError(404, 'NOT_FOUND', 'Upload session was not found.');
+async function requireSession(repository: UploadDependencies['repository'], sessionId: string): Promise<UploadSessionRecord> {
+  const record = await repository.getSessionRecord(sessionId);
+  if (!record) throw new UploadDomainError('NOT_FOUND', 'Upload session was not found.');
   return record;
 }
 
-async function requireLiveUpload(record: UploadSessionRecord, database: Database): Promise<void> {
+async function requireLiveUpload(record: UploadSessionRecord, repository: UploadDependencies['repository']): Promise<void> {
   if (record.state !== 'UPLOADING' || !record.storageUploadId) {
-    throw new UploadApiError(409, 'INVALID_STATE', 'Upload session is not accepting part operations.');
+    throw new UploadDomainError('INVALID_STATE', 'Upload session is not accepting part operations.');
   }
-  if (record.expiresAt.getTime() <= (await getDatabaseNow(database)).getTime()) {
-    throw new UploadApiError(410, 'UPLOAD_EXPIRED', 'Upload session has expired.');
+  if (record.expiresAt.getTime() <= (await repository.getDatabaseNow()).getTime()) {
+    throw new UploadDomainError('UPLOAD_EXPIRED', 'Upload session has expired.');
   }
 }
 
 export async function initializeUploadSession(
   dependencies: UploadDependencies & { sessionId: string },
 ): Promise<UploadSessionRecord | null> {
-  const { database, storage, sessionId } = dependencies;
-  const claim = await claimUploadInitialization(database, sessionId, 120);
-  if (!claim) return getUploadSessionRecord(database, sessionId);
+  const { repository, storage, sessionId } = dependencies;
+  const claim = await repository.claimInitialization(sessionId, 120);
+  if (!claim) return repository.getSessionRecord(sessionId);
 
   let existing: Array<{ uploadId: string; initiatedAt: Date | undefined }> = [];
   try {
@@ -100,21 +68,20 @@ export async function initializeUploadSession(
       });
     }
   } catch (error) {
-    await releaseUploadInitialization(database, sessionId, claim.operationToken).catch(() => false);
+    await repository.releaseInitialization(sessionId, claim.operationToken).catch(() => false);
     throw error;
   }
+
   let uploadId = claim.storageUploadId;
   if (!uploadId) {
     if (existing.length > 0) {
       existing.sort((left, right) => (left.initiatedAt?.getTime() ?? 0) - (right.initiatedAt?.getTime() ?? 0) || left.uploadId.localeCompare(right.uploadId));
       uploadId = existing[0]!.uploadId;
-      if (existing.length > 1) {
-        for (const orphan of existing.slice(1)) {
-          const owner = await renewUploadInitialization(database, sessionId, claim.operationToken, 120);
-          if (!owner) return getUploadSessionRecord(database, sessionId);
-          if (owner.storageUploadId === orphan.uploadId) continue;
-          await storage.abortMultipart({ bucket: storage.bucket, key: claim.sourceKey, uploadId: orphan.uploadId, signal: AbortSignal.timeout(30_000) });
-        }
+      for (const orphan of existing.slice(1)) {
+        const owner = await repository.renewInitialization(sessionId, claim.operationToken, 120);
+        if (!owner) return repository.getSessionRecord(sessionId);
+        if (owner.storageUploadId === orphan.uploadId) continue;
+        await storage.abortMultipart({ bucket: storage.bucket, key: claim.sourceKey, uploadId: orphan.uploadId, signal: AbortSignal.timeout(30_000) });
       }
     } else {
       const created = await storage.createMultipart({
@@ -127,49 +94,70 @@ export async function initializeUploadSession(
     }
   }
   if (!uploadId) throw new Error('Storage initialization did not produce a multipart upload ID.');
-  const attached = await attachStorageUpload(database, sessionId, claim.operationToken, uploadId);
-  if (!attached) return getUploadSessionRecord(database, sessionId);
-  return getUploadSessionRecord(database, sessionId);
+  const attached = await repository.attachStorageUpload(sessionId, claim.operationToken, uploadId);
+  if (!attached) return repository.getSessionRecord(sessionId);
+  return repository.getSessionRecord(sessionId);
+}
+
+async function findReplayOrRequireCapacity(
+  repository: UploadDependencies['repository'],
+  capacity: StorageCapacity,
+  input: CreateUploadSessionInput,
+) {
+  const replay = await repository.findAdmission(input);
+  if (replay) return replay;
+
+  let availableBytes: number;
+  try {
+    availableBytes = await capacity.availableBytes();
+  } catch {
+    const concurrentReplay = await repository.findAdmission(input);
+    if (concurrentReplay) return concurrentReplay;
+    throw new UploadDomainError('STORAGE_UNAVAILABLE', 'Storage volume free space could not be verified.', true);
+  }
+  if (!Number.isFinite(availableBytes) || availableBytes < MIN_STORAGE_HEADROOM_BYTES) {
+    const concurrentReplay = await repository.findAdmission(input);
+    if (concurrentReplay) return concurrentReplay;
+    throw new UploadDomainError('STORAGE_UNAVAILABLE', 'At least 10 GiB of free storage volume space is required for intake.', true);
+  }
+  return null;
 }
 
 export async function createUploadSession(
-  dependencies: UploadDependencies & { input: CreateUploadSessionInput },
+  dependencies: UploadDependencies & { capacity: StorageCapacity; input: CreateUploadSessionInput },
 ): Promise<CreateUploadSessionResult> {
-  let admission;
-  try {
-    admission = await createUploadAdmission(dependencies.database, dependencies.input);
-  } catch (error) {
-    translateDatabaseError(error);
-  }
+  const replay = await findReplayOrRequireCapacity(dependencies.repository, dependencies.capacity, dependencies.input);
+  const admission = replay ?? await dependencies.repository.createAdmission(dependencies.input);
+
   let record: UploadSessionRecord | null;
   try {
     record = await initializeUploadSession({ ...dependencies, sessionId: admission.sessionId });
   } catch (error) {
-    if (error instanceof UploadApiError) throw error;
-    throw new UploadApiError(503, 'STORAGE_UNAVAILABLE', 'Storage initialization is pending; retry this request with the same idempotency key.', true);
+    if (error instanceof UploadDomainError) throw error;
+    throw new UploadDomainError('STORAGE_UNAVAILABLE', 'Storage initialization is pending; retry this request with the same idempotency key.', true);
   }
-  if (!record) throw new UploadApiError(404, 'NOT_FOUND', 'Upload session was not found.');
-  return { view: publicView(record), replayed: admission.replayed };
+  if (!record) throw new UploadDomainError('NOT_FOUND', 'Upload session was not found.');
+  return { ...sessionDetails(record), replayed: admission.replayed };
 }
 
-export async function getUploadSession(dependencies: UploadDependencies & { sessionId: string }): Promise<UploadSessionView> {
-  return publicView(await requireSession(dependencies.database, dependencies.sessionId));
+export async function getUploadSession(dependencies: UploadDependencies & { sessionId: string }): Promise<UploadSessionDetails> {
+  return sessionDetails(await requireSession(dependencies.repository, dependencies.sessionId));
 }
 
 export async function createPartUrls(
   dependencies: UploadDependencies & { sessionId: string; partNumbers: number[] },
 ): Promise<{ parts: Array<{ part_number: number; method: 'PUT'; url: string; required_headers: Record<string, string>; expires_at: string }> }> {
-  const { database, storage, sessionId, partNumbers } = dependencies;
-  const record = await requireSession(database, sessionId);
-  await requireLiveUpload(record, database);
+  const { repository, storage, sessionId, partNumbers } = dependencies;
+  const record = await requireSession(repository, sessionId);
+  await requireLiveUpload(record, repository);
   if (!Array.isArray(partNumbers) || partNumbers.length < 1 || partNumbers.length > 10 ||
     partNumbers.some((number) => !Number.isInteger(number) || number < 1 || number > record.partCount) ||
     new Set(partNumbers).size !== partNumbers.length) {
-    throw new UploadApiError(422, 'INVALID_PART', 'Request one to ten distinct, in-range part numbers.');
+    throw new UploadDomainError('INVALID_PART', 'Request one to ten distinct, in-range part numbers.');
   }
-  const now = await getDatabaseNow(database);
+  const now = await repository.getDatabaseNow();
   const remainingSeconds = Math.floor((record.expiresAt.getTime() - now.getTime()) / 1000);
-  if (remainingSeconds < 1) throw new UploadApiError(410, 'UPLOAD_EXPIRED', 'Upload session has expired.');
+  if (remainingSeconds < 1) throw new UploadDomainError('UPLOAD_EXPIRED', 'Upload session has expired.');
   const lifetime = Math.min(300, remainingSeconds);
   const expiresAt = new Date(now.getTime() + lifetime * 1000).toISOString();
   const parts = await Promise.all(partNumbers.map(async (partNumber) => ({
@@ -191,9 +179,9 @@ export async function createPartUrls(
 export async function reportPartReceipt(
   dependencies: UploadDependencies & { sessionId: string; partNumber: number; etag: string; size: number },
 ): Promise<{ part_number: number; etag: string; size: number; confirmed: true }> {
-  const { database, storage, sessionId, partNumber, etag, size } = dependencies;
-  const record = await requireSession(database, sessionId);
-  await requireLiveUpload(record, database);
+  const { repository, storage, sessionId, partNumber, etag, size } = dependencies;
+  const record = await requireSession(repository, sessionId);
+  await requireLiveUpload(record, repository);
   const actualParts = await storage.listParts({
     bucket: storage.bucket,
     key: record.sourceKey,
@@ -202,26 +190,21 @@ export async function reportPartReceipt(
   });
   const actual = actualParts.find((part) => part.partNumber === partNumber);
   if (!actual || actual.etag !== etag || actual.size !== size) {
-    throw new UploadApiError(422, 'INVALID_PART', 'Reported ETag and size do not match the part currently stored.');
+    throw new UploadDomainError('INVALID_PART', 'Reported ETag and size do not match the part currently stored.');
   }
-  try {
-    await saveUploadPartReceipt(database, sessionId, { partNumber, etag, size });
-  } catch (error) {
-    translateDatabaseError(error);
-  }
+  await repository.savePartReceipt(sessionId, { partNumber, etag, size });
   return { part_number: partNumber, etag, size, confirmed: true };
 }
 
 export async function getUploadParts(
   dependencies: UploadDependencies & { sessionId: string },
 ): Promise<{ parts: Array<{ part_number: number; etag: string; size: number; confirmed: boolean }>; missing_part_numbers: number[] }> {
-  const { database, storage, sessionId } = dependencies;
-  const record = await requireSession(database, sessionId);
-  await requireLiveUpload(record, database);
-  const [actualParts, receipts] = await Promise.all([
-    storage.listParts({ bucket: storage.bucket, key: record.sourceKey, uploadId: record.storageUploadId!, signal: AbortSignal.timeout(30_000) }),
-    listUploadPartReceipts(database, sessionId),
-  ]);
+  const { repository, storage, sessionId } = dependencies;
+  const record = await requireSession(repository, sessionId);
+  await requireLiveUpload(record, repository);
+  const actualParts = await storage.listParts({ bucket: storage.bucket, key: record.sourceKey, uploadId: record.storageUploadId!, signal: AbortSignal.timeout(30_000) });
+  await repository.reconcilePartReceipts(sessionId, actualParts);
+  const receipts = await repository.listPartReceipts(sessionId);
   const byReceipt = new Map(receipts.map((receipt) => [receipt.partNumber, receipt]));
   const valid = new Set<number>();
   const parts = actualParts.map((part) => {
@@ -240,16 +223,11 @@ export async function getUploadParts(
 export async function heartbeat(
   dependencies: UploadDependencies & { sessionId: string },
 ): Promise<{ session_id: string; last_activity_at: string; expires_at: string }> {
-  const { database, sessionId } = dependencies;
-  const record = await requireSession(database, sessionId);
-  if (record.state !== 'UPLOADING') throw new UploadApiError(409, 'INVALID_STATE', 'Only UPLOADING sessions can be renewed.');
-  let expiresAt: Date | null;
-  try {
-    expiresAt = await heartbeatUploadSession(database, sessionId);
-  } catch (error) {
-    translateDatabaseError(error);
-  }
-  if (!expiresAt) throw new UploadApiError(410, 'UPLOAD_EXPIRED', 'Upload session has expired.');
-  const lastActivity = await getDatabaseNow(database);
+  const { repository, sessionId } = dependencies;
+  const record = await requireSession(repository, sessionId);
+  if (record.state !== 'UPLOADING') throw new UploadDomainError('INVALID_STATE', 'Only UPLOADING sessions can be renewed.');
+  const expiresAt = await repository.heartbeatSession(sessionId);
+  if (!expiresAt) throw new UploadDomainError('UPLOAD_EXPIRED', 'Upload session has expired.');
+  const lastActivity = await repository.getDatabaseNow();
   return { session_id: sessionId, last_activity_at: lastActivity.toISOString(), expires_at: expiresAt.toISOString() };
 }

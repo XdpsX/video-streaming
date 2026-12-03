@@ -1,43 +1,22 @@
-import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { createUploadController, type UploadProgress } from './upload/controller.js';
-
-const uploader = createUploadController();
+import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useUpload } from './upload/useUpload.js';
 
 export function App() {
   const [file, setFile] = useState<File | null>(null);
-  const [title, setTitle] = useState('');
-  const [progress, setProgress] = useState<UploadProgress | null>(null);
-  const [status, setStatus] = useState('Choose an MP4 video to begin.');
-  const [error, setError] = useState('');
-  const active = useRef<AbortController | null>(null);
+  const { draft, progress, status, error, busy, start, resume, pause, clearError } = useUpload();
+  const [title, setTitle] = useState(() => draft?.title ?? '');
   const percent = useMemo(() => progress?.totalBytes ? Math.round(progress.completedBytes / progress.totalBytes * 100) : 0, [progress]);
 
   function chooseFile(event: ChangeEvent<HTMLInputElement>): void {
     const selected = event.currentTarget.files?.[0] ?? null;
     setFile(selected);
     setTitle((current) => current || selected?.name.replace(/\.[^.]+$/, '') || '');
-    setError('');
+    clearError();
   }
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (!file) return;
-    const operation = new AbortController();
-    active.current = operation;
-    setError('');
-    setStatus('Starting upload…');
-    try {
-      const session = await uploader.upload(file, title, operation.signal, (next) => {
-        setProgress(next);
-        setStatus(next.detail);
-      });
-      setStatus(`All ${session.part_count} parts are stored and verified. Upload remains open; completion is not enabled yet.`);
-    } catch (cause) {
-      if (cause instanceof Error && cause.name === 'AbortError') setStatus('Upload paused. Choose Resume to continue this file.');
-      else setError(cause instanceof Error ? cause.message : 'Upload failed.');
-    } finally {
-      if (active.current === operation) active.current = null;
-    }
+    if (file) await start(file, title);
   }
 
   return (
@@ -66,10 +45,9 @@ export function App() {
           </div>
         )}
         <div className="actions">
-          <button className="primary" type="submit" disabled={!file || Boolean(active.current)}>
-            {status.startsWith('Upload paused') ? 'Resume upload' : 'Start upload'}
-          </button>
-          {active.current && <button type="button" className="secondary" onClick={() => active.current?.abort()}>Pause</button>}
+          <button className="primary" type="submit" disabled={!file || busy}>Start upload</button>
+          {draft?.session_id && <button className="secondary" type="button" disabled={!file || busy} onClick={() => file && void resume(file)}>Resume saved upload</button>}
+          {busy && <button type="button" className="secondary" onClick={pause}>Pause</button>}
         </div>
         <p className="status" role="status">{status}</p>
         {error && <p className="error" role="alert">{error}</p>}

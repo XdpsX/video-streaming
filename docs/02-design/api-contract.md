@@ -1,6 +1,6 @@
 # API Contract — MVP Draft
 
-**Status:** The initial create/read/part-URL/receipt/list/heartbeat operations are implemented in Express; completion, video status, playback and publication remain intended behavior. The [OpenAPI 3.1 schema](../../apps/api/openapi.yaml) is the detailed HTTP contract.
+**Status:** Create/read/part-URL/receipt/list/heartbeat operations and browser resume are implemented in Express/React and have focused real-service checks; the resume slice awaits independent review. Completion, video status, playback and publication remain intended behavior. The [OpenAPI 3.1 schema](../../apps/api/openapi.yaml) is the detailed HTTP contract.
 
 [Data model](data-and-states.md) · [System design](system-design.md) · [Decisions](../04-decisions/technical-decisions.md) · [Vietnamese version](api-contract.vi.md).
 
@@ -16,7 +16,7 @@ API prefix: `/api/v1`.
 
 | Method/path | Purpose/input | Success |
 |---|---|---|
-| `POST /upload-sessions` | Create video/session/reservation; display name, filename, byte size, file identity and `Idempotency-Key` header | `201` with video/session IDs, state and status URL; may still be CREATING |
+| `POST /upload-sessions` | Create video/session/reservation; display name, filename, byte size, file identity and `Idempotency-Key` header | `201` with IDs, state, status URL, expiration and server-derived part geometry; may still be CREATING |
 | `GET /upload-sessions/{id}` | Session state, expiration, part size and allowed-operation links | `200`; reads do not renew expiration |
 | `POST /upload-sessions/{id}/part-urls` | Request URLs for valid part numbers, only for unexpired UPLOADING | `200` with URLs, methods, required headers and expirations |
 | `PUT /upload-sessions/{id}/parts/{number}` | Report ETag/size; verify storage before confirming. No video bytes here | `200` confirmed receipt; repeated identical receipt adds no record |
@@ -63,7 +63,7 @@ Two seconds is the initial visible-tab polling interval, not a measured or perma
 - Admission commits the video, session, deterministic `sources/{sessionId}/source` key and one capacity token before storage initialization. A 120-second database-time owner lease fences initialization. The API lists multipart uploads for the exact source key before creating one, so a replay can attach an existing upload after a lost response. Storage calls are outside database transactions and have bounded timeouts.
 - The server derives part count from the 16 MiB part size and declared size. It issues at most ten URLs per request, each valid for no more than 300 seconds or the remaining session lifetime, whichever is shorter. The browser sends at most two PUTs at once.
 - A receipt is accepted only when `ListParts` reports the same current ETag and byte size and the part size matches the server-derived value. An identical report is safe to repeat; a different report returns `422 INVALID_PART` for storage reconciliation. Receipts and URLs are unavailable after expiration or outside `UPLOADING`.
-- `GET` session and parts do not renew expiration. Part listing reflects actual storage; it marks an item confirmed only when the persisted receipt matches. Heartbeat extends a still-live `UPLOADING` session to 24 hours from database time.
+- `GET` session and parts do not renew expiration. Part listing reflects actual storage and repairs valid persisted receipts to match its current ETag/size under a live `UPLOADING` guard; wrong-sized or absent parts are not confirmed. Heartbeat extends a still-live `UPLOADING` session to 24 hours from database time.
 - Signed URLs use the browser-reachable SeaweedFS endpoint at signing time. The API does not rewrite their host. SeaweedFS CORS exposes `ETag` to the configured API/Vite origins.
 
 These operations do not complete multipart uploads, create jobs, invoke FFmpeg or mark a video READY. The upload UI keeps the session open after all current parts are verified.

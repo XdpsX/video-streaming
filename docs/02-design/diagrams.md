@@ -1,6 +1,6 @@
 # System diagrams / Sơ đồ hệ thống
 
-**Status / Trạng thái:** PostgreSQL claim and migration-rollback corrections passed isolated regression tests and independent review. Initial upload also passed real Chrome, PostgreSQL and SeaweedFS checks; resume, completion, processing and playback remain intended design. See [initial database evidence](../05-implementation/experiments/database-admission.md), [original review](../05-implementation/experiments/database-admission-review.md), [correction evidence](../05-implementation/experiments/database-admission-corrections.md), [storage evidence](../05-implementation/experiments/local-runtime-and-storage.md) and [initial upload evidence](../05-implementation/experiments/upload-initial-upload.md). One shared Mermaid source for EN/VI docs. Use a Markdown viewer with Mermaid support. Labels use English to keep diagrams compact; explanations below are Vietnamese with English terms.
+**Status / Trạng thái:** PostgreSQL claim and migration-rollback corrections passed isolated regression tests and independent review. Initial upload and reload/resume also passed local Chrome, PostgreSQL and SeaweedFS checks; two resume review findings have regression fixes and await independent re-review. Completion, processing and playback remain intended design. See [initial database evidence](../05-implementation/experiments/database-admission.md), [original review](../05-implementation/experiments/database-admission-review.md), [correction evidence](../05-implementation/experiments/database-admission-corrections.md), [storage evidence](../05-implementation/experiments/local-runtime-and-storage.md), [initial upload evidence](../05-implementation/experiments/upload-initial-upload.md) and [resume evidence](../05-implementation/experiments/upload-resume.md). One shared Mermaid source for EN/VI docs. Use a Markdown viewer with Mermaid support. Labels use English to keep diagrams compact; explanations below are Vietnamese with English terms.
 
 [Design](system-design.md) · [Thiết kế](system-design.vi.md) · [Data/state model](data-and-states.md) · [API](api-contract.md) · [Current implementation handoff](../05-implementation/implementation-handoff.md).
 
@@ -62,11 +62,20 @@ sequenceDiagram
         api->>storage: Verify part receipt and size
         api->>db: Confirm receipt while session is valid
     end
+    opt Ambiguous PUT response
+        browser->>browser: Settle or cancel sibling PUTs
+        browser->>api: GET session parts before retransmitting
+        api->>storage: List actual uploaded parts
+        api->>db: Reconcile valid receipt
+        api-->>browser: Confirm stored part or return it as missing
+        browser->>storage: Retry only absent or invalid part, within attempt bound
+    end
     opt Network interruption or page reload
         user->>browser: Reselect file if needed
         browser->>browser: Verify file digest
         browser->>api: GET session and parts
         api->>storage: List actual uploaded parts
+        api->>db: Reconcile current valid receipts under live session lock
         api-->>browser: Confirmed parts and current state
         browser->>storage: Upload missing parts only
     end
@@ -258,6 +267,30 @@ erDiagram
         uuid session_id FK
     }
 ```
+
+## 8. Code responsibilities and dependency direction
+
+**Implemented upload boundary / Ranh giới upload đã triển khai:** core owns upload contracts and admission/replay/headroom policy; the DB adapter implements the persistence port, and bootstrap injects DB, storage and capacity adapters. The API maps domain errors to HTTP. Readiness remains a direct infrastructure probe. Worker job processing, completion and recovery are not represented as implemented. Dotted arrows show contract conformance, not callbacks or new network hops. See [conventions EN](code-organization.md), [VI](code-organization.vi.md).
+
+```mermaid
+flowchart TD
+    bootstrap["API and worker bootstrap"] --> dbAdapter["DB adapter: atomic SQL and ownership"]
+    bootstrap --> storageAdapter["Storage and capacity adapters"]
+    bootstrap --> apiRoutes["API routes: HTTP mapping"]
+    bootstrap --> workerEntry["Worker: schedule and cancel"]
+    apiRoutes --> application["Core: application operations and pure policies"]
+    workerEntry --> application
+    application --> ports["Core-owned typed ports"]
+    dbAdapter -.->|"implements"| ports
+    storageAdapter -.->|"implements"| ports
+    component["React component: render"] --> hook["Feature hook: UI operation lifetime"]
+    hook --> controller["Upload controller: browser orchestration"]
+    controller --> transfer["Part transfer: reconcile, batch, retry and heartbeat"]
+    transfer --> browserAdapters
+    controller --> browserAdapters["Validated HTTP, hash and draft adapters"]
+```
+
+The browser component/hook/controller/transfer split and upload application/adapter boundary are implemented. Dependencies injected through ports still execute real SQL/storage operations. Integration evidence covers admission, initialization ownership, multipart storage and HTTP behavior; it does not establish completion/recovery correctness or worker job processing. Browser hashing remains a Web Worker, distinct from the backend worker process.
 
 ## Maintenance / Cập nhật
 

@@ -6,7 +6,7 @@
     "build": "tsc -b",
     "dev": "tsx watch src/main.ts",
     "start": "node dist/main.js",
-    "test": "node --env-file-if-exists=../../.env --import tsx --test test/uploads.test.ts"
+    "test": "node --env-file-if-exists=../../.env --import tsx --test test/*.test.ts"
   },
   "dependencies": {
     "@video-streaming/core": "*",

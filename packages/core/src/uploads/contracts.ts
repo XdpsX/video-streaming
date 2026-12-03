@@ -1,0 +1,86 @@
+export type UploadSessionState =
+  | 'CREATING'
+  | 'UPLOADING'
+  | 'COMPLETING'
+  | 'COMPLETED'
+  | 'EXPIRING'
+  | 'EXPIRED'
+  | 'FAILED';
+
+export interface CreateUploadSessionInput {
+  idempotencyKey: string;
+  title: string;
+  filename: string;
+  declaredSize: number;
+  identityAlgorithm: 'sha256';
+  identityDigest: string;
+}
+
+export interface UploadAdmission {
+  videoId: string;
+  sessionId: string;
+  replayed: boolean;
+}
+
+export interface UploadInitializationClaim {
+  sessionId: string;
+  operationToken: string;
+  sourceKey: string;
+  storageUploadId: string | null;
+}
+
+export interface UploadSessionRecord {
+  sessionId: string;
+  videoId: string;
+  title: string;
+  state: UploadSessionState;
+  sourceKey: string;
+  storageUploadId: string | null;
+  filename: string;
+  declaredSize: number;
+  partSize: number;
+  identityAlgorithm: string;
+  identityDigest: string;
+  expiresAt: Date;
+  partCount: number;
+}
+
+export interface StoredPartReceipt {
+  partNumber: number;
+  etag: string;
+  size: number;
+}
+
+export interface UploadRepository {
+  findAdmission(input: CreateUploadSessionInput): Promise<UploadAdmission | null>;
+  createAdmission(input: CreateUploadSessionInput): Promise<UploadAdmission>;
+  claimInitialization(sessionId: string, leaseSeconds: number): Promise<UploadInitializationClaim | null>;
+  attachStorageUpload(sessionId: string, operationToken: string, uploadId: string): Promise<boolean>;
+  releaseInitialization(sessionId: string, operationToken: string): Promise<boolean>;
+  renewInitialization(sessionId: string, operationToken: string, leaseSeconds: number): Promise<{ storageUploadId: string | null } | null>;
+  getSessionRecord(sessionId: string): Promise<UploadSessionRecord | null>;
+  getDatabaseNow(): Promise<Date>;
+  heartbeatSession(sessionId: string): Promise<Date | null>;
+  listPartReceipts(sessionId: string): Promise<StoredPartReceipt[]>;
+  reconcilePartReceipts(sessionId: string, actualParts: StoredPartReceipt[]): Promise<void>;
+  savePartReceipt(sessionId: string, receipt: StoredPartReceipt): Promise<'created' | 'replayed'>;
+}
+
+export interface UploadStoragePort {
+  readonly bucket: string;
+  ensureBucket(signal?: AbortSignal): Promise<void>;
+  createMultipart(input: { bucket: string; key: string; contentType: string; signal?: AbortSignal }): Promise<{ uploadId: string }>;
+  listMultipartUploadsForKey(input: { bucket: string; key: string; signal?: AbortSignal }): Promise<Array<{ uploadId: string; initiatedAt: Date | undefined }>>;
+  listParts(input: { bucket: string; key: string; uploadId: string; signal?: AbortSignal }): Promise<StoredPartReceipt[]>;
+  signPart(input: { bucket: string; key: string; uploadId: string; partNumber: number; expiresInSeconds: number }): Promise<string>;
+  abortMultipart(input: { bucket: string; key: string; uploadId: string; signal?: AbortSignal }): Promise<void>;
+}
+
+export interface StorageCapacity {
+  availableBytes(): Promise<number>;
+}
+
+export interface UploadDependencies {
+  repository: UploadRepository;
+  storage: UploadStoragePort;
+}

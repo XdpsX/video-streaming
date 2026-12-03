@@ -2,7 +2,7 @@
 
 **Ngày đối chiếu tài liệu:** 01/12/2026.
 
-**Trạng thái:** Tài liệu này lưu phân tích ứng viên và mô hình upload. Cấu hình SeaweedFS `4.55` local sau đó đã đạt các kiểm tra Chrome được ghi nhận về multipart, ETag/CORS, tính toàn vẹn byte, URL bị sửa/hết hạn và persistence sau restart. Resume browser sau reload, abort/recovery và tài nguyên vẫn chưa kiểm chứng; xem [báo cáo thực nghiệm](../05-implementation/experiments/local-runtime-and-storage.md).
+**Trạng thái:** Tài liệu này lưu phân tích ứng viên và mô hình upload. Cấu hình SeaweedFS `4.55` local đã qua kiểm tra Chrome được ghi nhận về multipart, ETag/CORS, toàn vẹn byte, URL bị sửa/hết hạn và dữ liệu sau restart. Resume sau reload có bằng chứng Chrome/PostgreSQL/SeaweedFS local riêng và đang chờ review độc lập; abort/recovery và tài nguyên vẫn chưa kiểm chứng. Xem [báo cáo resume](../05-implementation/experiments/upload-resume.md).
 
 Yêu cầu liên quan: [FR-01, FR-02 và chính sách upload](../01-context/requirements-and-constraints.vi.md). [Bản tiếng Anh](technical-research-upload.md).
 
@@ -23,7 +23,7 @@ Presigned URL cho phép client upload mà không nhận bộ thông tin xác th�
 
 Nguồn: [giá LocalStack](https://www.localstack.cloud/pricing), [token LocalStack](https://docs.localstack.cloud/aws/getting-started/auth-token/), [bảng tính năng LocalStack](https://docs.localstack.cloud/aws/licensing/), [README SeaweedFS](https://github.com/seaweedfs/seaweedfs), [API SeaweedFS](https://github.com/seaweedfs/seaweedfs/wiki/Amazon-S3-API), [giới hạn S3Mock](https://github.com/adobe/S3Mock#important-limitations), [server Moto](https://docs.getmoto.org/en/latest/docs/server_mode.html), [API Moto](https://docs.getmoto.org/en/latest/docs/services/s3.html).
 
-**Đề xuất kỹ thuật:** dùng SeaweedFS một node với volume local cho project local theo các bài kiểm tra tương thích đã ghi lại. Không xây cluster hoặc nghiên cứu sâu nội bộ storage trong MVP. Các bài đã chạy chưa chứng minh browser resume, abort/recovery, tài nguyên hay tương thích toàn bộ S3.
+**Đề xuất kỹ thuật:** dùng SeaweedFS một node với volume local cho project local theo các bài kiểm tra tương thích đã ghi lại. Không xây cluster hoặc nghiên cứu sâu nội bộ storage trong MVP. Resume browser đã có kiểm chứng local riêng; abort/recovery, tài nguyên và tương thích toàn bộ S3 vẫn chưa được chứng minh.
 
 ## 3. Luồng ứng dụng đề xuất để review
 
@@ -32,7 +32,7 @@ Luồng nghiên cứu ban đầu này là bối cảnh; [hợp đồng API](../0
 1. Client yêu cầu tạo phiên; backend kiểm tra kích thước khai báo và giới hạn tiếp nhận, tạo ID phiên ứng dụng và multipart upload ID của storage.
 2. Backend cấp URL ký sẵn cho các part được phép của phiên. Client chỉ gửi dữ liệu part đến storage.
 3. Backend lưu thông tin phiên bền vững; client giữ ID phiên để tìm lại sau reload. Theo dõi part number và ETag được xác nhận, đối soát với storage khi cần. Không mặc định ETag là checksum nội dung.
-4. Sau gián đoạn, client tìm lại phiên và xác định phần đã hoàn tất qua backend, rồi gửi phần còn thiếu. Sau reload, người dùng chọn lại file nếu cần; xác minh cùng file bằng SHA-256 toàn file incremental, không chỉ dựa vào tên/kích thước.
+4. Sau gián đoạn, client tìm lại phiên và xác định phần đã hoàn tất qua backend, rồi gửi phần còn thiếu. MVP đã triển khai yêu cầu người dùng chọn lại file sau reload và xác minh SHA-256 toàn file trước khi resume.
 5. Client yêu cầu hoàn tất; backend xác minh danh sách part và tự gọi CompleteMultipartUpload. API này cần danh sách part number và ETag tương ứng. [Tài liệu CompleteMultipartUpload](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CompleteMultipartUpload.html).
 6. Backend kiểm tra object đã hoàn tất, xác nhận media thực tế trước khi chuyển mã và ghi job bền vững trong PostgreSQL. Quy tắc transaction/phục hồi nằm trong [thiết kế data/state](../02-design/data-and-states.vi.md); sửa đổi admission hiện đạt test hồi quy trong schema cô lập và đang chờ review độc lập.
 7. Nếu storage hoàn tất nhưng backend chưa cập nhật trạng thái, cơ chế phục hồi phải kiểm tra object trước khi thử hoàn tất hoặc tạo job lại; không coi client callback là bằng chứng duy nhất.

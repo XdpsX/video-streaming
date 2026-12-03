@@ -36,7 +36,7 @@ The agent owns research, recommendations, implementation and verification within
 | ADR-013 | Node.js + TypeScript + Express | Accepted backend; database library pins recorded; broad integration work remains |
 | ADR-014 | Grouped docs and shared Mermaid | Documentation organization implemented |
 | ADR-015 | Durable documentation lifecycle | Accepted |
-| ADR-016 | React + TypeScript + Vite frontend baseline | Accepted for implementation; UI not implemented |
+| ADR-016 | React + TypeScript + Vite frontend baseline | Accepted; the initial uploader and reload/resume UI are implemented, with resume review pending |
 
 Entries preserve alternatives and decisions over time. ADR-012 is historical and superseded; ADR-013 records the backend stack, ADR-015 governs document lifecycle, and ADR-016 records the current frontend choice. Decision status is separate from implementation/evidence status.
 
@@ -64,9 +64,9 @@ Entries preserve alternatives and decisions over time. ADR-012 is historical and
 
 **Why not the others now:** the baseline lacks required resume; custom APIs require protocol design; tus is a valid resumable option, but storage multipart is the current learning priority. No performance comparison has been run.
 
-**Trade-offs:** session management, temporary URLs, CORS and storage/database consistency. Multipart alone does not provide reload recovery. File reselection and identity checks remain open.
+**Trade-offs:** session management, temporary URLs, CORS and storage/database consistency. Multipart alone does not provide reload recovery. The implementation restores the saved title and request key after a lost create response, validates reselected content with full SHA-256, and reconciles actual storage after an ambiguous part PUT before retry; independent re-review of these corrections is pending.
 
-**Verification:** interruption/reload sends only missing parts; lost completion response still permits detection of the completed object. **Reconsider if:** local storage fails requirements or integration exceeds the time budget. [Research and sources](../03-research/technical-research-upload.md).
+**Verification:** local Chrome evidence confirms interruption/reload sends only missing parts and storage reconciliation finds a part whose successful PUT response was lost. Lost completion response detection is still unverified. **Reconsider if:** local storage fails requirements or integration exceeds the time budget. [Research and sources](../03-research/technical-research-upload.md) and [resume evidence](../05-implementation/experiments/upload-resume.md).
 
 ## ADR-003 — SeaweedFS local evaluation
 
@@ -74,13 +74,13 @@ Entries preserve alternatives and decisions over time. ADR-012 is historical and
 
 **Options reviewed:** LocalStack, SeaweedFS, Adobe S3Mock and Moto.
 
-**Current choice:** single-node SeaweedFS 4.55 with a persistent local volume for this project's local storage. The recorded Chrome checks passed multipart with three parts, ETag/CORS visibility, exact byte/SHA-256 match, tampered/expired signature rejection and persistence after restart. This evidence covers the tested configuration, not resume after browser reload, resource limits or every S3 behavior. See [storage experiment](../05-implementation/experiments/local-runtime-and-storage.md).
+**Current choice:** single-node SeaweedFS 4.55 with a persistent local volume for this project's local storage. The recorded Chrome checks passed multipart with three parts, ETag/CORS visibility, exact byte/SHA-256 match, tampered/expired signature rejection and persistence after restart. Separate resume evidence covers reload/reselection and part reconciliation on this local configuration; resource limits and every S3 behavior remain unverified. See [storage experiment](../05-implementation/experiments/local-runtime-and-storage.md) and [resume evidence](../05-implementation/experiments/upload-resume.md).
 
 **Why not the others first:** LocalStack's current Hobby matrix excludes local persistence; S3Mock does not validate URL signatures/expiration and does not officially support persisted-data reuse across restarts; Moto persistence remains unverified. Unverified does not establish that Moto cannot support it.
 
 **Trade-offs:** S3 API compatibility is not whole-AWS emulation; another service and measured resource use are required.
 
-**Remaining verification:** browser resume after reload, abort/recovery behavior and resource measurements. **Reconsider if:** these tests fail or setup exceeds hardware/time constraints. [Research](../03-research/technical-research-upload.md).
+**Remaining verification:** independent review of browser resume, abort/recovery behavior and resource measurements. **Reconsider if:** these tests fail or setup exceeds hardware/time constraints. [Research](../03-research/technical-research-upload.md).
 
 ## ADR-004 — Proposed PostgreSQL job table
 
@@ -243,3 +243,15 @@ Entries preserve alternatives and decisions over time. ADR-012 is historical and
 **Alternatives and rationale:** vanilla TypeScript has fewer dependencies but requires more manual DOM/state coordination; Vue is also suitable; Angular has no separate learning target in this project. React's component/state model fits the expected upload and status screens. This is a fit assessment, not a benchmark or claim of universal superiority. Do not add Next.js/SSR, Redux or a UI component suite without a demonstrated need.
 
 **Status and verification:** decision accepted; no React dependencies or UI flow are currently implemented. Add supported, compatible pinned versions and update the lockfile only after the preceding database gate is accepted. Verify upload hashing stays off the UI thread with bounded memory and that player resources are cleaned up during lifecycle changes.
+
+## ADR-017 — Explicit layer responsibilities and incremental dependency inversion
+
+**Problem:** the workspace split is useful, but intake policy in routes, concrete DB dependencies and HTTP-shaped errors in core, type-erasing wrappers and combined browser orchestration make responsibilities less consistent. The user requests open-source-informed conventions and practical SOLID/pattern use.
+
+**Decision:** retain the current stack and workspaces. Define responsibilities and allowed dependencies in [code organization](../02-design/code-organization.md), and incrementally isolate application operations behind narrow, application-owned persistence/storage/capacity contracts. Wire adapters at bootstrap. Apply SRP, contract substitution, interface segregation and dependency inversion with functions/composition; preserve existing factories and adapters. Use domain-specific atomic repository operations and typed state transitions.
+
+**Alternatives and rationale:** style-only cleanup leaves observed coupling; a full DDD/Clean Architecture framework, generic CRUD base classes and a DI container add complexity without a concrete requirement. A small layered approach addresses the observed boundaries within the two-week scope. [Inspected primary sources and their limits](../02-design/code-organization.md#open-source-references-and-limits) inform this project-specific judgment; they are not a template to copy wholesale.
+
+**Trade-offs:** some contracts/mapping and regression work are added. Keep transaction/ownership rules explicit; a repository must not fragment atomic reservation changes or hide storage I/O in transactions. No CQRS/event-sourcing/saga framework, new DBMS, framework substitution or extra runtime service follows from this decision.
+
+**Status and verification:** documentation direction established; code migration is pending. First address the recorded type-safety/error/readability findings, then independently review before migrating the backend boundaries. Typecheck source and tests; retain real PostgreSQL, storage and browser checks for behavior they alone can demonstrate. Reconsider additional abstraction only for a concrete new requirement.

@@ -114,12 +114,12 @@ See the [Technical Decision Log](../04-decisions/technical-decisions.md) for alt
 | D-04 | Local-first, zero cloud cost; explore AWS emulation | Agreed goal; feasibility to verify |
 | D-05 | Asynchronous video processing | Agreed |
 | D-06 | Transcoding, two quality levels and ABR | Agreed MVP scope; initial H.264/AAC + HLS VOD design, exact encoder settings await media fixtures/measurements |
-| D-07 | Direct upload with S3-style multipart, retry and resume after reload | Agreed direction; SeaweedFS local compatibility checks passed, browser resume and resource behavior remain unverified |
+| D-07 | Direct upload with S3-style multipart, retry and resume after reload | Agreed direction; SeaweedFS checks passed and resume has local browser evidence awaiting independent review; resource behavior remains unverified |
 | D-08 | Recovery, idempotency, readiness and cleanup | Agreed MVP behavior; polling and database-backed ownership/reconciliation are the current design, implementation pending |
 | D-09 | CDN or local caching simulation | Local cache is an optional extension; global distribution is a design exercise |
 | D-10 | SeaweedFS single-node local storage | Accepted for the tested local configuration; see [storage evidence](../05-implementation/experiments/local-runtime-and-storage.md) |
 
-The [current technology baseline](../04-decisions/technology-selection.md) records Node.js + TypeScript + Express and React + TypeScript + Vite; ADR-012 preserves superseded Python history. The original register retains discussion context. Storage checks passed for the tested SeaweedFS configuration. PostgreSQL schema/admission code exists but needs fixes from the [independent review](../05-implementation/experiments/database-admission-review.md). No real AWS S3/SQS deployment or media-processing evidence is claimed.
+The [current technology baseline](../04-decisions/technology-selection.md) records Node.js + TypeScript + Express and React + TypeScript + Vite; ADR-012 preserves superseded Python history. The original register retains discussion context. Storage checks passed for the tested SeaweedFS configuration, and PostgreSQL admission corrections passed independent review. No real AWS S3/SQS deployment or media-processing evidence is claimed.
 
 ## 6. Problem statement
 
