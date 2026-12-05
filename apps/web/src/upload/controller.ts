@@ -7,11 +7,14 @@ import { MAX_UPLOAD_SIZE_BYTES, UPLOAD_PART_SIZE_BYTES, type UploadProgress } fr
 
 export type { UploadProgress } from './contracts.js';
 
+type UploadApiPort = Pick<typeof uploadApi, 'createSession' | 'getSession' | 'getParts' | 'getPartUrls' | 'reportReceipt' | 'heartbeat'> &
+  Partial<Pick<typeof uploadApi, 'completeSession'>>;
+
 export interface UploadControllerDependencies {
   hash: typeof hashFile;
   loadDraft: typeof loadDraft;
   saveDraft: typeof saveDraft;
-  api: typeof uploadApi;
+  api: UploadApiPort;
   putPart: typeof putPart;
 }
 
@@ -88,7 +91,7 @@ export function createUploadController(overrides: Partial<UploadControllerDepend
     sessionId: string,
     signal: AbortSignal,
     onProgress: (progress: UploadProgress) => void = () => undefined,
-  ): Promise<void> {
+  ): Promise<UploadSession> {
     if (!file.size || file.size > MAX_UPLOAD_SIZE_BYTES) throw new Error(`Choose a file between 1 and ${MAX_UPLOAD_SIZE_BYTES.toLocaleString()} bytes.`);
     const draft = dependencies.loadDraft();
     if (!draft || draft.session_id !== sessionId || draft.identity_algorithm !== 'sha256') {
@@ -104,17 +107,56 @@ export function createUploadController(overrides: Partial<UploadControllerDepend
     }
 
     let session = await dependencies.api.getSession(sessionId, signal);
-    while (session.state === 'COMPLETING') {
+    for (let attempt = 0; session.state === 'COMPLETING' && attempt < 8; attempt += 1) {
       onProgress({ phase: 'waiting', completedBytes: 0, totalBytes: file.size, detail: 'The session is completing; checking status…' });
-      await wait(2_000, signal);
+      await wait(Math.min(500 * (2 ** attempt), 4_000), signal);
       session = await dependencies.api.getSession(sessionId, signal);
     }
-    if (session.state !== 'UPLOADING') throw new Error(`Upload session is ${session.state}; it cannot resume.`);
+    if (session.state !== 'UPLOADING') return session;
     if (!sessionMatchesFile(session, file)) {
       throw new Error('The selected file does not match the saved upload session.');
     }
     await transferParts(dependencies, file, session, signal, onProgress);
+    return session;
   }
 
-  return { upload, resume };
+  async function complete(
+    file: File,
+    sessionId: string,
+    signal: AbortSignal,
+    onProgress: (progress: UploadProgress) => void = () => undefined,
+  ): Promise<UploadSession> {
+    const draft = dependencies.loadDraft();
+    if (!draft || draft.session_id !== sessionId || draft.identity_algorithm !== 'sha256') {
+      throw new Error('No saved upload matches this session.');
+    }
+    onProgress({ phase: 'hashing', completedBytes: 0, totalBytes: file.size, detail: 'Checking the selected file before completion…' });
+    const digest = await dependencies.hash(file, signal, (loaded, total) => {
+      onProgress({ phase: 'hashing', completedBytes: loaded, totalBytes: total, detail: 'Rechecking SHA-256 before completion…' });
+    });
+    abortIfNeeded(signal);
+    if (file.size !== draft.declared_size || digest !== draft.identity_digest) {
+      throw new Error('The selected file does not match the saved upload identity.');
+    }
+
+    let session = await dependencies.api.getSession(sessionId, signal);
+    if (session.state === 'UPLOADING') {
+      const parts = await dependencies.api.getParts(sessionId, signal);
+      if (parts.missing_part_numbers.length || parts.parts.some((part) => !part.confirmed)) {
+        throw new Error('Some upload parts are still missing or unverified. Resume the upload before completing it.');
+      }
+    }
+    if (session.state !== 'COMPLETED') {
+      if (!dependencies.api.completeSession) throw new UploadProtocolError('Upload completion is not supported by this API client.');
+      session = await dependencies.api.completeSession(sessionId, signal);
+    }
+    for (let attempt = 0; session.state === 'COMPLETING' && attempt < 8; attempt += 1) {
+      onProgress({ phase: 'waiting', completedBytes: file.size, totalBytes: file.size, detail: 'Verifying the assembled source and recording the processing job…' });
+      await wait(Math.min(500 * (2 ** attempt), 4_000), signal);
+      session = await dependencies.api.getSession(sessionId, signal);
+    }
+    return session;
+  }
+
+  return { upload, resume, complete };
 }

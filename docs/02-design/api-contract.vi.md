@@ -1,6 +1,6 @@
 # Hợp đồng API — Bản nháp MVP
 
-**Trạng thái:** Các thao tác ban đầu gồm tạo/đọc session, xin URL part, báo receipt, liệt kê part và heartbeat đã có trong Express. Complete, trạng thái video, playback và publication vẫn là hành vi dự kiến. [OpenAPI 3.1](../../apps/api/openapi.yaml) là hợp đồng HTTP chi tiết.
+**Trạng thái:** Các thao tác tạo/đọc session, URL part, receipt, heartbeat, browser resume, hoàn tất upload và đọc trạng thái video tối thiểu đã có trong Express/React. Completion còn chờ bằng chứng nghiệm thu thực với PostgreSQL, SeaweedFS và Chrome. Chạy job, playback và publication vẫn là hành vi dự kiến. [OpenAPI 3.1](../../apps/api/openapi.yaml) là hợp đồng HTTP chi tiết.
 
 [Thiết kế dữ liệu](data-and-states.vi.md) · [Thiết kế tổng thể](system-design.vi.md) · [Nhật ký quyết định](../04-decisions/technical-decisions.vi.md) · [Bản tiếng Anh](api-contract.md).
 
@@ -24,7 +24,7 @@ Tiền tố API: `/api/v1`.
 | `POST /upload-sessions/{id}/heartbeat` | Báo client vẫn đang upload; gia hạn có điều kiện khi phiên chưa hết hạn | `200` với thời điểm hoạt động/hết hạn mới |
 | `POST /upload-sessions/{id}/complete` | Ghi ý định COMPLETING/nhận quyền bền vững, xác minh receipt/storage dưới quyền hiện tại rồi điều phối complete; kiểm tra sơ bộ trước đó không thay kiểm tra cuối | `202` khi còn hoàn tất/đối soát; `200` khi phiên đã COMPLETED |
 | `GET /videos` | Danh sách video và trạng thái, phân trang bằng cursor với giới hạn server | `200` |
-| `GET /videos/{id}` | Đọc trạng thái, bước xử lý, số attempt, lỗi và có thể xem hay chưa | `200`, kể cả khi job thất bại; lỗi job nằm trong nội dung phản hồi |
+| `GET /videos/{id}` | Đọc trạng thái hiện tại, số/giới hạn attempt, lỗi và khả năng playback ở mức tối thiểu | `200` kể cả khi job lỗi; mã/nội dung lỗi nằm trong body. Bước xử lý chi tiết sẽ bổ sung cùng worker |
 | `GET /videos/{id}/playback` | Xin mô tả playback của output đã công bố | `200` với manifest URL khi READY; `409 VIDEO_NOT_READY` nếu còn chờ/xử lý |
 
 `202` không có nghĩa video đã xử lý xong; chỉ xác nhận yêu cầu đã được ghi nhận để tiếp tục. `201` tạo tài nguyên phiên cũng chưa có nghĩa storage sẵn sàng nhận part. Browser kiểm tra trạng thái trước bước tiếp theo.
@@ -66,7 +66,7 @@ Hai giây là khoảng polling ban đầu khi tab hiển thị, chưa phải s�
 - GET session/parts không gia hạn expiration. Danh sách part phản ánh storage thật và đồng bộ receipt hợp lệ theo ETag/kích thước hiện tại khi session còn `UPLOADING`; part sai kích thước hoặc không còn trong storage không được xác nhận. Heartbeat gia hạn session `UPLOADING` còn hạn lên 24 giờ tính theo database time.
 - URL ký dùng endpoint SeaweedFS mà browser truy cập được ngay lúc ký; API không sửa hostname của URL. CORS SeaweedFS cho phép các origin API/Vite đã cấu hình và expose `ETag`.
 
-Các thao tác này chưa complete multipart, tạo job, chạy FFmpeg hoặc đánh dấu video READY. Sau khi xác minh các part hiện có, UI vẫn giữ session ở trạng thái upload.
+Các thao tác tạo/đọc phiên, part/receipt và heartbeat không complete multipart. Thao tác completion riêng chỉ được mở sau khi xác nhận đủ part. Completion xác minh kích thước và SHA-256 của object đã ghép, rồi ghi một job QUEUED; không chạy FFmpeg hoặc đánh dấu video READY.
 
 ## 5. Gọi lại an toàn và resume
 

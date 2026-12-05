@@ -3,7 +3,7 @@ import { useUpload } from './upload/useUpload.js';
 
 export function App() {
   const [file, setFile] = useState<File | null>(null);
-  const { draft, progress, status, error, busy, start, resume, pause, clearError } = useUpload();
+  const { draft, progress, status, error, busy, canComplete, start, resume, complete, pause, clearError } = useUpload();
   const [title, setTitle] = useState(() => draft?.title ?? '');
   const percent = useMemo(() => progress?.totalBytes ? Math.round(progress.completedBytes / progress.totalBytes * 100) : 0, [progress]);
 
@@ -47,13 +47,14 @@ export function App() {
         <div className="actions">
           <button className="primary" type="submit" disabled={!file || busy}>Start upload</button>
           {draft?.session_id && <button className="secondary" type="button" disabled={!file || busy} onClick={() => file && void resume(file)}>Resume saved upload</button>}
+          {draft?.session_id && canComplete && <button className="secondary" type="button" disabled={!file || busy} onClick={() => file && void complete(file)}>Complete upload</button>}
           {busy && <button type="button" className="secondary" onClick={pause}>Pause</button>}
         </div>
         <p className="status" role="status">{status}</p>
         {error && <p className="error" role="alert">{error}</p>}
       </form>
 
-      <p className="note">This step does not complete the upload or start video processing. Keep this page open until all parts are verified.</p>
+      <p className="note">Completion verifies the assembled bytes and queues one validation job. It does not confirm that the video is playable.</p>
     </main>
   );
 }

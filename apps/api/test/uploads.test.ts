@@ -4,7 +4,8 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { after, before, afterEach, test } from 'node:test';
 import { createUploadRepository, migrateLatest, type Database } from '@video-streaming/db';
-import { createStorage, loadStorageConfig } from '@video-streaming/storage';
+import { createStorage, loadStorageConfig, type UploadStorage } from '@video-streaming/storage';
+import { createHash } from 'node:crypto';
 import { createIsolatedDatabase } from '../../../packages/db/test/isolated-database.js';
 import { createApp } from '../src/app.js';
 
@@ -33,7 +34,12 @@ afterEach(async () => {
     if (session?.storage_upload_id) {
       await storage.abortMultipart({ bucket: storage.bucket, key: session.source_key, uploadId: session.storage_upload_id }).catch(() => undefined);
     }
+    if (session?.source_key) await storage.deleteSource({ bucket: storage.bucket, key: session.source_key }).catch(() => undefined);
   }
+  const videoIds = await database('upload_sessions').whereIn('id', [...sessionIds]).pluck('video_id');
+  const jobs = await database('jobs').whereIn('video_id', videoIds).pluck('id');
+  await database('capacity_tokens').where({ holder_type: 'job' }).whereIn('holder_id', jobs).update({ holder_type: null, holder_id: null, reserved_at: null });
+  await database('jobs').whereIn('id', jobs).delete();
   await database('capacity_tokens').where({ holder_type: 'session' }).update({ holder_type: null, holder_id: null, reserved_at: null });
   await database('idempotency_records').delete();
   await database('upload_parts').delete();
@@ -46,10 +52,15 @@ after(async () => {
   await dispose?.();
 });
 
-async function startApp(availableBytes = async () => 20 * 1024 ** 3): Promise<void> {
+async function startApp(
+  availableBytes = async () => 20 * 1024 ** 3,
+  repository = createUploadRepository(database),
+  uploadStorage: UploadStorage = storage,
+): Promise<void> {
   const app = createApp({
     database,
-    uploads: { repository: createUploadRepository(database), storage },
+    uploads: { repository, storage: uploadStorage },
+    completion: { repository, storage: uploadStorage },
     capacity: { availableBytes },
   });
   server = createServer(app);
@@ -60,13 +71,37 @@ async function startApp(availableBytes = async () => 20 * 1024 ** 3): Promise<vo
   baseUrl = `http://127.0.0.1:${address.port}`;
 }
 
-function createPayload(title = 'API upload test', declaredSize = 1_024) {
+async function uploadBytes(sessionId: string, bytes: Buffer): Promise<void> {
+  const session = await responseSession(sessionId);
+  const partCount = Math.ceil(bytes.length / session.part_size);
+  const urlsResponse = await fetch(`${baseUrl}/api/v1/upload-sessions/${sessionId}/part-urls`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ part_numbers: Array.from({ length: partCount }, (_, index) => index + 1) }),
+  });
+  assert.equal(urlsResponse.status, 200);
+  const { parts } = await urlsResponse.json() as { parts: Array<{ part_number: number; url: string }> };
+  for (const part of parts) {
+    const start = (part.part_number - 1) * session.part_size;
+    const content = bytes.subarray(start, Math.min(start + session.part_size, bytes.length));
+    const stored = await fetch(part.url, { method: 'PUT', body: new Blob([Uint8Array.from(content).buffer as ArrayBuffer]) });
+    const etag = stored.headers.get('etag');
+    assert.equal(stored.status, 200);
+    assert.ok(etag);
+    const receipt = await fetch(`${baseUrl}/api/v1/upload-sessions/${sessionId}/parts/${part.part_number}`, {
+      method: 'PUT', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ etag, size: content.length }),
+    });
+    assert.equal(receipt.status, 200);
+  }
+}
+
+function createPayload(title = 'API upload test', declaredSize = 1_024, identityDigest = 'c'.repeat(64)) {
   return {
     title,
     filename: 'fixture.mp4',
     declared_size: declaredSize,
     identity_algorithm: 'sha256',
-    identity_digest: 'c'.repeat(64),
+    identity_digest: identityDigest,
   };
 }
 
@@ -248,6 +283,149 @@ test('oversized JSON bodies are mapped to RFC 9457 problems', async () => {
   assert.equal(response.headers.get('content-type')?.split(';')[0], 'application/problem+json');
 });
 
-async function responseSession(sessionId: string): Promise<{ expires_at: string }> {
-  return await (await fetch(`${baseUrl}/api/v1/upload-sessions/${sessionId}`)).json() as { expires_at: string };
+async function responseSession(sessionId: string): Promise<{ expires_at: string; part_size: number }> {
+  return await (await fetch(`${baseUrl}/api/v1/upload-sessions/${sessionId}`)).json() as { expires_at: string; part_size: number };
 }
+
+test('completion verifies source bytes and atomically queues one zero-attempt job', async () => {
+  await startApp();
+  const bytes = Buffer.from('verified upload completion');
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  const created = await createSession(randomUUID(), createPayload('Completion test', bytes.length, digest));
+  const sessionId = created.body.session_id!;
+  await uploadBytes(sessionId, bytes);
+
+  const first = await fetch(`${baseUrl}/api/v1/upload-sessions/${sessionId}/complete`, { method: 'POST' });
+  const repeated = await fetch(`${baseUrl}/api/v1/upload-sessions/${sessionId}/complete`, { method: 'POST' });
+  assert.equal(first.status, 200);
+  assert.equal(repeated.status, 200);
+  assert.equal((await repeated.json() as { state: string }).state, 'COMPLETED');
+
+  const jobs = await database('jobs').where({ video_id: created.body.video_id }).select('id', 'attempt_count', 'state');
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0]?.state, 'QUEUED');
+  assert.equal(Number(jobs[0]?.attempt_count), 0);
+  assert.equal(await database('capacity_tokens').where({ holder_type: 'job', holder_id: jobs[0]?.id }).count('* as count').first().then((row) => Number(row?.count)), 1);
+  const slot = await database('execution_slots').where({ slot_number: 1 }).first();
+  assert.equal(slot?.job_id, null);
+
+  const status = await fetch(`${baseUrl}/api/v1/videos/${created.body.video_id}`);
+  assert.equal(status.status, 200);
+  assert.deepEqual(await status.json(), {
+    video_id: created.body.video_id,
+    state: 'QUEUED',
+    attempt_count: 0,
+    max_attempts: 3,
+    can_play: false,
+    error: null,
+  });
+});
+
+test('concurrent complete requests keep one durable job and return persisted state', async () => {
+  await startApp();
+  const bytes = Buffer.from('concurrent completion');
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  const created = await createSession(randomUUID(), createPayload('Concurrent completion', bytes.length, digest));
+  const sessionId = created.body.session_id!;
+  await uploadBytes(sessionId, bytes);
+
+  const complete = () => fetch(`${baseUrl}/api/v1/upload-sessions/${sessionId}/complete`, { method: 'POST' });
+  const responses = await Promise.all([complete(), complete()]);
+  assert.ok(responses.every((response) => response.status === 200 || response.status === 202));
+  const settled = await complete();
+  assert.equal(settled.status, 200);
+  assert.equal((await settled.json() as { state: string }).state, 'COMPLETED');
+  assert.equal(await database('jobs').where({ video_id: created.body.video_id }).count('* as count').first().then((row) => Number(row?.count)), 1);
+});
+
+test('a lost storage-completion response is reconciled by hashing the deterministic source', async () => {
+  const uncertainStorage: UploadStorage = {
+    ...storage,
+    async completeMultipart(input) {
+      await storage.completeMultipart(input);
+      throw Object.assign(new Error('injected lost storage response after object assembly'), { code: 'ECONNRESET' });
+    },
+  };
+  await startApp(undefined, undefined, uncertainStorage);
+  const bytes = Buffer.from('storage response was lost');
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  const created = await createSession(randomUUID(), createPayload('Lost response', bytes.length, digest));
+  const sessionId = created.body.session_id!;
+  await uploadBytes(sessionId, bytes);
+
+  const response = await fetch(`${baseUrl}/api/v1/upload-sessions/${sessionId}/complete`, { method: 'POST' });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json() as { state: string }).state, 'COMPLETED');
+  assert.equal(await database('jobs').where({ video_id: created.body.video_id }).count('* as count').first().then((row) => Number(row?.count)), 1);
+});
+
+test('a database finalize failure keeps COMPLETING intent and a later owner commits the existing source', async () => {
+  const delegate = createUploadRepository(database);
+  let failOnce = true;
+  const repository = {
+    ...delegate,
+    async finalizeCompletion(sessionId: string, operationToken: string, source: { size: number; sha256: string }) {
+      if (failOnce) {
+        failOnce = false;
+        throw Object.assign(new Error('injected database finalize failure'), { code: '08006' });
+      }
+      return delegate.finalizeCompletion(sessionId, operationToken, source);
+    },
+  };
+  await startApp(undefined, repository);
+  const bytes = Buffer.from('assembled before finalize failure');
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  const created = await createSession(randomUUID(), createPayload('Finalize failure', bytes.length, digest));
+  const sessionId = created.body.session_id!;
+  await uploadBytes(sessionId, bytes);
+
+  const first = await fetch(`${baseUrl}/api/v1/upload-sessions/${sessionId}/complete`, { method: 'POST' });
+  assert.equal(first.status, 202);
+  assert.equal((await database('upload_sessions').where({ id: sessionId }).first())?.state, 'COMPLETING');
+  assert.equal(await database('jobs').where({ video_id: created.body.video_id }).count('* as count').first().then((row) => Number(row?.count)), 0);
+  assert.equal((await storage.headSource({ bucket: storage.bucket, key: `sources/${sessionId}/source` })).contentLength, bytes.length);
+
+  await database('upload_sessions').where({ id: sessionId }).update({ operation_lease_until: database.raw("clock_timestamp() - interval '1 second'") });
+  const retry = await fetch(`${baseUrl}/api/v1/upload-sessions/${sessionId}/complete`, { method: 'POST' });
+  assert.equal(retry.status, 200);
+  assert.equal((await retry.json() as { state: string }).state, 'COMPLETED');
+  assert.equal(await database('jobs').where({ video_id: created.body.video_id }).count('* as count').first().then((row) => Number(row?.count)), 1);
+});
+
+test('missing parts return a live session to UPLOADING without changing its expiration', async () => {
+  await startApp();
+  const created = await createSession();
+  const sessionId = created.body.session_id!;
+  const before = await database('upload_sessions').where({ id: sessionId }).first();
+  const response = await fetch(`${baseUrl}/api/v1/upload-sessions/${sessionId}/complete`, { method: 'POST' });
+  const after = await database('upload_sessions').where({ id: sessionId }).first();
+  assert.equal(response.status, 409);
+  assert.equal(after?.state, 'UPLOADING');
+  assert.equal(new Date(after?.expires_at).getTime(), new Date(before?.expires_at).getTime());
+  assert.equal(await database('jobs').where({ video_id: created.body.video_id }).count('* as count').first().then((row) => Number(row?.count)), 0);
+});
+
+test('a fully assembled source with the wrong SHA-256 fails terminally and releases only its reservation', async () => {
+  await startApp();
+  const bytes = Buffer.from('wrong identity');
+  const created = await createSession(randomUUID(), createPayload('Wrong identity', bytes.length, 'd'.repeat(64)));
+  const sessionId = created.body.session_id!;
+  await uploadBytes(sessionId, bytes);
+  const response = await fetch(`${baseUrl}/api/v1/upload-sessions/${sessionId}/complete`, { method: 'POST' });
+  assert.equal(response.status, 422);
+  assert.equal((await response.json() as { code: string }).code, 'SOURCE_IDENTITY_MISMATCH');
+  assert.equal((await database('upload_sessions').where({ id: sessionId }).first())?.state, 'FAILED');
+  assert.equal((await database('videos').where({ id: created.body.video_id }).first())?.state, 'FAILED');
+  assert.equal(await database('capacity_tokens').where({ holder_type: 'session', holder_id: sessionId }).count('* as count').first().then((row) => Number(row?.count)), 0);
+  assert.equal(await database('jobs').where({ video_id: created.body.video_id }).count('* as count').first().then((row) => Number(row?.count)), 0);
+});
+
+test('expired uploads cannot begin completion', async () => {
+  await startApp();
+  const created = await createSession();
+  const sessionId = created.body.session_id!;
+  await database('upload_sessions').where({ id: sessionId }).update({ expires_at: database.raw("clock_timestamp() - interval '1 second'") });
+  const response = await fetch(`${baseUrl}/api/v1/upload-sessions/${sessionId}/complete`, { method: 'POST' });
+  assert.equal(response.status, 410);
+  assert.equal((await database('upload_sessions').where({ id: sessionId }).first())?.state, 'UPLOADING');
+});

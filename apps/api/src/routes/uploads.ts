@@ -1,17 +1,19 @@
 import { Router, type RequestHandler } from 'express';
-import type { CreateUploadSessionInput, StorageCapacity, UploadSessionDetails } from '@video-streaming/core';
+import type { CreateUploadSessionInput, StorageCapacity, UploadCompletionDependencies, UploadSessionDetails } from '@video-streaming/core';
 import {
+  completeUpload,
   createPartUrls,
   createUploadSession,
   getUploadParts,
   getUploadSession,
   heartbeat,
+  getVideoStatus,
   reportPartReceipt,
   type UploadDependencies,
 } from '@video-streaming/core';
 import { problem } from '../middleware/problems.js';
 
-export type UploadRouteDependencies = UploadDependencies & { capacity: StorageCapacity };
+export type UploadRouteDependencies = UploadDependencies & { capacity: StorageCapacity; completion?: UploadCompletionDependencies };
 
 function presentUploadSession(session: UploadSessionDetails) {
   return {
@@ -61,7 +63,7 @@ function sessionId(request: Parameters<RequestHandler>[0]): string {
 
 export function createUploadRouter(dependencies: UploadRouteDependencies): Router {
   const router = Router();
-  const { capacity, ...serviceDependencies } = dependencies;
+  const { capacity, completion, ...serviceDependencies } = dependencies;
 
   router.post('/upload-sessions', async (request, response, next) => {
     try {
@@ -120,6 +122,33 @@ export function createUploadRouter(dependencies: UploadRouteDependencies): Route
   router.post('/upload-sessions/:sessionId/heartbeat', async (request, response, next) => {
     try {
       response.status(200).json(await heartbeat({ ...serviceDependencies, sessionId: sessionId(request) }));
+    } catch (error) { next(error); }
+  });
+
+  router.post('/upload-sessions/:sessionId/complete', async (request, response, next) => {
+    try {
+      if (!completion) throw problem(503, 'STORAGE_UNAVAILABLE', 'Upload completion is not configured.', true);
+      const result = await completeUpload(completion, sessionId(request));
+      response.status(result.state === 'COMPLETED' ? 200 : 202).json(presentUploadSession(result));
+    } catch (error) { next(error); }
+  });
+
+  router.get('/videos/:videoId', async (request, response, next) => {
+    try {
+      if (!completion) throw problem(503, 'STORAGE_UNAVAILABLE', 'Video status is not configured.', true);
+      const id = request.params.videoId;
+      if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+        throw problem(400, 'INVALID_REQUEST', 'Video ID must be a UUID.');
+      }
+      const status = await getVideoStatus(completion, id);
+      response.status(200).json({
+        video_id: status.videoId,
+        state: status.state,
+        attempt_count: status.attemptCount,
+        max_attempts: status.maxAttempts,
+        can_play: status.canPlay,
+        error: status.error,
+      });
     } catch (error) { next(error); }
   });
 

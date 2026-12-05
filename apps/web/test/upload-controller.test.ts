@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { hashBlob } from '../src/upload/hash.js';
 import { UploadApiError, UploadNetworkError } from '../src/upload/api.js';
+import { completionOutcome } from '../src/upload/completion-outcome.js';
 import type { UploadDraft } from '../src/upload/persistence.js';
 import { createUploadController, type UploadControllerDependencies } from '../src/upload/controller.js';
 
@@ -486,4 +487,133 @@ test('resume surfaces an expired session without requesting URLs or uploading', 
   assert.equal(partReads, 1);
   assert.equal(urlRequests, 0);
   assert.equal(storagePuts, 0);
+});
+
+test('completion verifies the selected file and all stored parts before requesting queue admission', async () => {
+  const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4', lastModified: 123 });
+  const draft = {
+    request_key: 'key-1', title: 'Clip', filename: file.name, declared_size: file.size,
+    last_modified: file.lastModified, identity_algorithm: 'sha256' as const,
+    identity_digest: 'a'.repeat(64), session_id: 'session-1',
+  };
+  const events: string[] = [];
+  const session = {
+    video_id: 'video-1', session_id: 'session-1', state: 'UPLOADING' as const, status_url: '/status',
+    expires_at: new Date(Date.now() + 86_400_000).toISOString(), declared_size: file.size,
+    part_size: 16_777_216, part_count: 1,
+  };
+  const controller = createUploadController({
+    hash: async () => draft.identity_digest,
+    loadDraft: () => draft,
+    saveDraft: () => undefined,
+    api: {
+      async createSession() { throw new Error('completion must not create a session'); },
+      async getSession() { events.push('get-session'); return session; },
+      async getParts() { events.push('get-parts'); return { parts: [{ part_number: 1, etag: 'etag', size: file.size, confirmed: true }], missing_part_numbers: [] }; },
+      async getPartUrls() { throw new Error('completion must not request part URLs'); },
+      async reportReceipt() { throw new Error('completion must not report part receipts'); },
+      async heartbeat() { throw new Error('completion must not renew upload activity'); },
+      async completeSession() { events.push('complete'); return { ...session, state: 'COMPLETED' }; },
+    },
+    async putPart() { throw new Error('completion must not upload bytes again'); },
+  });
+
+  const result = await controller.complete(file, 'session-1', new AbortController().signal);
+  assert.equal(result.state, 'COMPLETED');
+  assert.deepEqual(events, ['get-session', 'get-parts', 'complete']);
+});
+
+test('completion refuses to call the API when any stored part is missing', async () => {
+  const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4', lastModified: 123 });
+  let completionRequests = 0;
+  const controller = createUploadController({
+    hash: async () => 'b'.repeat(64),
+    loadDraft: () => ({ request_key: 'key', title: 'Clip', filename: file.name, declared_size: file.size, last_modified: file.lastModified, identity_algorithm: 'sha256', identity_digest: 'b'.repeat(64), session_id: 'session-2' }),
+    saveDraft: () => undefined,
+    api: {
+      async createSession() { throw new Error('not expected'); },
+      async getSession() { return { video_id: 'video-2', session_id: 'session-2', state: 'UPLOADING', status_url: '/status', expires_at: new Date().toISOString(), declared_size: file.size, part_size: 16_777_216, part_count: 1 }; },
+      async getParts() { return { parts: [], missing_part_numbers: [1] }; },
+      async getPartUrls() { return { parts: [] }; },
+      async reportReceipt() { throw new Error('not expected'); },
+      async heartbeat() { throw new Error('not expected'); },
+      async completeSession() { completionRequests += 1; throw new Error('not expected'); },
+    },
+    async putPart() { throw new Error('not expected'); },
+  });
+  await assert.rejects(controller.complete(file, 'session-2', new AbortController().signal), /parts are still missing or unverified/);
+  assert.equal(completionRequests, 0);
+});
+
+test('completion polling displays UPLOADING and terminal outcomes instead of labeling them pending', async () => {
+  const expected = [
+    ['UPLOADING', false, 'Upload returned to the parts stage.'],
+    ['FAILED', false, 'Upload failed during source verification.'],
+    ['EXPIRED', false, 'Upload session expired.'],
+  ] as const;
+  for (const [finalState, canComplete, message] of expected) {
+    const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4', lastModified: 123 });
+    const session = (state: 'UPLOADING' | 'COMPLETING' | typeof finalState) => ({
+      video_id: 'video-1', session_id: 'session-1', state, status_url: '/status',
+      expires_at: new Date(Date.now() + 86_400_000).toISOString(), declared_size: file.size,
+      part_size: 16_777_216, part_count: 1,
+    });
+    let reads = 0;
+    const controller = createUploadController({
+      hash: async () => 'f'.repeat(64),
+      loadDraft: () => ({
+        request_key: 'key-1', title: 'Clip', filename: file.name, declared_size: file.size,
+        last_modified: file.lastModified, identity_algorithm: 'sha256', identity_digest: 'f'.repeat(64), session_id: 'session-1',
+      }),
+      saveDraft: () => undefined,
+      api: {
+        async createSession() { throw new Error('not expected'); },
+        async getSession() {
+          reads += 1;
+          return reads === 1 ? session('UPLOADING') : session(finalState);
+        },
+        async getParts() { return { parts: [{ part_number: 1, etag: 'etag', size: file.size, confirmed: true }], missing_part_numbers: [] }; },
+        async getPartUrls() { throw new Error('not expected'); },
+        async reportReceipt() { throw new Error('not expected'); },
+        async heartbeat() { throw new Error('not expected'); },
+        async completeSession() { return session('COMPLETING'); },
+      },
+      async putPart() { throw new Error('not expected'); },
+    });
+    const result = await controller.complete(file, 'session-1', new AbortController().signal);
+    const outcome = completionOutcome(result.state);
+    assert.equal(outcome.canComplete, canComplete);
+    assert.ok(outcome.message.startsWith(message));
+  }
+});
+
+test('resume returns persisted terminal session states so the hook can disable completion', async () => {
+  for (const state of ['FAILED', 'EXPIRED'] as const) {
+    const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4', lastModified: 123 });
+    const controller = createUploadController({
+      hash: async () => '9'.repeat(64),
+      loadDraft: () => ({
+        request_key: 'key-1', title: 'Clip', filename: file.name, declared_size: file.size,
+        last_modified: file.lastModified, identity_algorithm: 'sha256', identity_digest: '9'.repeat(64), session_id: 'session-1',
+      }),
+      saveDraft: () => undefined,
+      api: {
+        async createSession() { throw new Error('not expected'); },
+        async getSession() {
+          return {
+            video_id: 'video-1', session_id: 'session-1', state, status_url: '/status',
+            expires_at: new Date().toISOString(), declared_size: file.size, part_size: 16_777_216, part_count: 1,
+          };
+        },
+        async getParts() { throw new Error('terminal sessions do not inspect parts'); },
+        async getPartUrls() { throw new Error('not expected'); },
+        async reportReceipt() { throw new Error('not expected'); },
+        async heartbeat() { throw new Error('not expected'); },
+      },
+      async putPart() { throw new Error('not expected'); },
+    });
+    const session = await controller.resume(file, 'session-1', new AbortController().signal);
+    const outcome = completionOutcome(session.state);
+    assert.equal(outcome.canComplete, false);
+  }
 });

@@ -9,6 +9,7 @@ export {
   type CreateUploadSessionResult,
   type UploadSessionDetails,
 } from './uploads.js';
+export { completeUpload, getVideoStatus, hashUploadSource } from './uploads/completion.js';
 export { UploadDomainError, type UploadErrorCode } from './uploads/errors.js';
 export type {
   CreateUploadSessionInput,
@@ -21,4 +22,10 @@ export type {
   UploadSessionState,
   UploadStoragePort,
   StoredPartReceipt,
+  CompletionClaim,
+  UploadCompletionDependencies,
+  UploadCompletionRepository,
+  UploadCompletionStoragePort,
+  VerifiedUploadSource,
+  VideoStatusRecord,
 } from './uploads/contracts.js';

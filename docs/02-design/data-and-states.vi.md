@@ -1,6 +1,6 @@
 # Thiết kế dữ liệu và trạng thái
 
-**Trạng thái:** Đã có admission PostgreSQL/Knex, quyền sở hữu khởi tạo session, receipt part được đối chiếu storage và các route upload ban đầu của Express. Sửa lỗi database đã qua review độc lập. Complete multipart, tạo job và các chuyển trạng thái vòng đời tiếp theo chưa triển khai. Xem [bằng chứng database](../05-implementation/experiments/database-admission-corrections.md) và [bằng chứng upload ban đầu](../05-implementation/experiments/upload-initial-upload.md).
+**Trạng thái:** Đã có admission PostgreSQL/Knex, quyền sở hữu khởi tạo session, receipt đối chiếu storage và route upload/resume. Code completion xác minh source theo luồng và finalize nguyên tử nhưng còn chờ nghiệm thu thật với PostgreSQL, SeaweedFS và Chrome. Recovery khi process dừng, expiration, chạy job và xử lý media chưa triển khai. Xem [bằng chứng database](../05-implementation/experiments/database-admission-corrections.md), [upload ban đầu](../05-implementation/experiments/upload-initial-upload.md) và [completion](../05-implementation/experiments/upload-completion.md)
 
 [Thiết kế tổng thể](system-design.vi.md) · [Nhật ký quyết định](../04-decisions/technical-decisions.vi.md) · [Bản tiếng Anh](data-and-states.md).
 
@@ -134,4 +134,4 @@ Cleanup cần bản ghi hoặc trường tiến độ riêng và quyền sở h�
 - RETRY_WAIT giữ slot, không rò reservation khi restart/thất bại/hết hạn.
 - Không có READY trỏ vào file thiếu, attempt bị dọn hoặc output của lần chạy cũ.
 
-Resume/complete và các transition vòng đời sau chưa triển khai. Các giá trị thời gian/xử lý trên là mặc định ban đầu, chờ kiểm chứng tích hợp và media thật.
+Browser resume và code upload completion thực hiện các transition đã mô tả, nhưng completion còn chờ nghiệm thu thật với PostgreSQL, SeaweedFS và Chrome. Recovery sau restart, expiration, chạy job và chuyển trạng thái media chưa triển khai. Các giới hạn xử lý vẫn là mặc định ban đầu, chờ kiểm chứng integration và media thật.

@@ -2,7 +2,7 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: './tests/e2e',
-  testMatch: ['upload-resume.test.ts', 'upload-lifecycle.test.ts'],
+  testMatch: ['upload-resume.test.ts', 'upload-lifecycle.test.ts', 'upload-completion.test.ts'],
   fullyParallel: false,
   workers: 1,
   timeout: 180_000,

@@ -36,6 +36,15 @@ export class UploadPartConflictError extends Error {
   readonly code = 'INVALID_PART';
 }
 
+export class UploadSessionExpiredError extends Error {
+  readonly code = 'UPLOAD_EXPIRED';
+}
+
+export class UploadSourceIdentityError extends Error {
+  readonly code = 'SOURCE_IDENTITY_MISMATCH';
+}
+
+
 export async function claimUploadInitialization(
   database: Database,
   sessionId: string,

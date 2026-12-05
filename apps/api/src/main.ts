@@ -8,9 +8,11 @@ import { createStorage } from '@video-streaming/storage';
 const port = Number(process.env.API_PORT ?? 3000);
 const database = createDatabase();
 const storage = createStorage();
+const repository = createUploadRepository(database);
 const app = createApp({
   database,
-  uploads: { repository: createUploadRepository(database), storage },
+  uploads: { repository, storage },
+  completion: { repository, storage },
   capacity: {
     async availableBytes() {
       const volumePath = process.env.S3_STORAGE_VOLUME_PATH ?? '/storage-data';

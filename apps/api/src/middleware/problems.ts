@@ -25,6 +25,8 @@ const domainStatuses: Record<UploadErrorCode, number> = {
   IDEMPOTENCY_CONFLICT: 409,
   INVALID_REQUEST: 400,
   STORAGE_UNAVAILABLE: 503,
+  PARTS_INCOMPLETE: 409,
+  SOURCE_IDENTITY_MISMATCH: 422,
 };
 
 function shape(error: unknown): ProblemShape {

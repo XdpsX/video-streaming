@@ -17,9 +17,22 @@ export {
   UploadPartConflictError,
   UploadSessionNotFoundError,
   UploadSessionUnavailableError,
+  UploadSessionExpiredError,
+  UploadSourceIdentityError,
   type UploadInitializationClaim,
   type UploadSessionRecord,
 } from './upload-sessions.js';
+export {
+  beginUploadCompletion,
+  claimUploadCompletion,
+  failUploadCompletion,
+  finalizeUploadCompletion,
+  getVideoStatusRecord,
+  reconcileUploadCompletionParts,
+  renewUploadCompletion,
+  resumeUploadAfterMissingParts,
+  type UploadCompletionClaim,
+} from './upload-completion.js';
 export { createUploadRepository } from './upload-repository.js';
 
 export type Database = Knex;

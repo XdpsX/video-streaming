@@ -47,6 +47,15 @@ export interface HeartbeatResponse {
   expires_at: string;
 }
 
+export interface VideoStatus {
+  video_id: string;
+  state: 'UPLOADING' | 'QUEUED' | 'PROCESSING' | 'READY' | 'FAILED' | 'EXPIRED';
+  attempt_count: number;
+  max_attempts: number;
+  can_play: boolean;
+  error: { code: string; message: string } | null;
+}
+
 export class UploadApiError extends Error {
   constructor(
     readonly status: number,
@@ -214,6 +223,26 @@ function parseHeartbeat(payload: unknown): HeartbeatResponse {
   };
 }
 
+function parseVideoStatus(payload: unknown): VideoStatus {
+  const value = expectRecord(payload, 'Video status');
+  const states = ['UPLOADING', 'QUEUED', 'PROCESSING', 'READY', 'FAILED', 'EXPIRED'];
+  if (typeof value.state !== 'string' || !states.includes(value.state)) throw new UploadProtocolError('API field state is not a supported video state.');
+  let error: VideoStatus['error'] = null;
+  if (value.error !== null) {
+    const detail = expectRecord(value.error, 'Video error');
+    error = { code: expectString(detail.code, 'error.code'), message: expectString(detail.message, 'error.message') };
+  }
+  if (typeof value.can_play !== 'boolean') throw new UploadProtocolError('API field can_play must be a boolean.');
+  return {
+    video_id: expectString(value.video_id, 'video_id'),
+    state: value.state as VideoStatus['state'],
+    attempt_count: expectInteger(value.attempt_count, 'attempt_count', 0, 3),
+    max_attempts: expectInteger(value.max_attempts, 'max_attempts', 1, 3),
+    can_play: value.can_play,
+    error,
+  };
+}
+
 async function fetchResponse(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   try {
     return await fetch(input, init);
@@ -302,6 +331,12 @@ export const uploadApi = {
   },
   heartbeat(sessionId: string, signal?: AbortSignal): Promise<HeartbeatResponse> {
     return request(`/api/v1/upload-sessions/${sessionId}/heartbeat`, { method: 'POST' }, parseHeartbeat, signal);
+  },
+  completeSession(sessionId: string, signal?: AbortSignal): Promise<UploadSession> {
+    return request(`/api/v1/upload-sessions/${sessionId}/complete`, { method: 'POST' }, parseUploadSession, signal);
+  },
+  getVideoStatus(videoId: string, signal?: AbortSignal): Promise<VideoStatus> {
+    return request(`/api/v1/videos/${videoId}`, { method: 'GET' }, parseVideoStatus, signal);
   },
 };
 

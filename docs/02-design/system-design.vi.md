@@ -1,6 +1,6 @@
 # Thiết kế hệ thống — Bản tổng hợp ban đầu
 
-**Trạng thái:** Express có liveness/readiness và các route upload-session/part/heartbeat. PostgreSQL admission và reconciliation receipt, adapter S3 SeaweedFS, upload browser trực tiếp và resume sau reload đã qua kiểm tra local với PostgreSQL, SeaweedFS và Chrome; hai finding review resume đã có regression fix và đang chờ review độc lập lại. Complete, xử lý media, playback và publication vẫn là thiết kế dự kiến. Xem [tiến độ](../05-implementation/progress.md), [bằng chứng storage](../05-implementation/experiments/local-runtime-and-storage.md), [bằng chứng sửa database](../05-implementation/experiments/database-admission-corrections.md), [bằng chứng upload ban đầu](../05-implementation/experiments/upload-initial-upload.md) và [bằng chứng resume](../05-implementation/experiments/upload-resume.md).
+**Trạng thái:** Express có liveness/readiness, điều phối upload, route completion và đọc trạng thái video tối thiểu. Code completion lưu quyền sở hữu, băm object theo luồng và ghi một job nguyên tử; nghiệm thu với PostgreSQL/SeaweedFS/Chrome còn chờ vì dịch vụ local không sẵn sàng trong lượt này. Chạy job, recovery, playback và publication chưa triển khai. Xem [tiến độ](../05-implementation/progress.md), [bằng chứng completion](../05-implementation/experiments/upload-completion.md), [bằng chứng storage](../05-implementation/experiments/local-runtime-and-storage.md), [bằng chứng database](../05-implementation/experiments/database-admission-corrections.md), [upload ban đầu](../05-implementation/experiments/upload-initial-upload.md) và [resume](../05-implementation/experiments/upload-resume.md)
 
 [Yêu cầu](../01-context/requirements-and-constraints.vi.md) · [Nhật ký quyết định](../04-decisions/technical-decisions.vi.md) · [Bản tiếng Anh](system-design.md).
 
@@ -10,9 +10,9 @@ Xem [diagram kiến trúc và các luồng dùng chung](diagrams.md). Theo thi�
 
 | Vai trò | Hiểu đơn giản | Công nghệ hiện tại |
 |---|---|---|
-| Trang web | UI upload/resume, trạng thái và playback | React + TypeScript + Vite hash bằng Web Worker, khôi phục payload tạo phiên sau reload, đối chiếu PUT không rõ kết quả trước khi retry và resume sau khi chọn lại rồi hash file; đang chờ review độc lập lại |
-| Backend API | Điều phối HTTP, kiểm tra, trạng thái và đọc media đã công bố | Node.js + TypeScript + Express có route upload ban đầu; complete và đọc media chưa triển khai |
-| Kho dữ liệu bền vững | Thông tin video/session/job | PostgreSQL 18.6 và Knex admission, ownership, receipt đã có; vòng đời complete/job chưa triển khai |
+| Trang web | UI upload/resume, trạng thái và playback | React + TypeScript + Vite hash bằng Web Worker, khôi phục session sau reload, đối chiếu PUT mơ hồ, kiểm tra lại nhận diện file/receipt trước completion rồi poll trạng thái đã lưu |
+| Backend API | Điều phối HTTP, kiểm tra, trạng thái và đọc media đã công bố | Node.js + TypeScript + Express có completion và route đọc trạng thái video tối thiểu; chưa có media delivery |
+| Kho dữ liệu bền vững | Thông tin video/session/job | PostgreSQL 18.6 và Knex admission, completion ownership, queue admission nguyên tử và receipt đã có; chưa chạy job |
 | Object storage | Byte nguồn/output | Adapter S3 cho SeaweedFS 4.55 hỗ trợ multipart, xác minh/list part, ký URL và stream nguồn; upload browser ban đầu đã qua kiểm tra CORS/ETag và receipt |
 | Worker | Công việc chạy lâu | Process Node.js/TypeScript riêng mới là scaffold; chưa có claim job, FFmpeg/ffprobe hoặc phục hồi |
 | Điểm phục vụ media | Playlist/segment | Route API kiểm tra publication là thiết kế dự kiến; chưa triển khai/kiểm chứng |

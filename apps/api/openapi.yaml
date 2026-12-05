@@ -3,8 +3,8 @@ info:
   title: Video Streaming API
   version: 0.1.0
   description: >-
-    Local VOD upload coordination API. Completion, processing status, playback
-    and publication routes are planned separately.
+    Local VOD upload and completion coordination API. Job execution, playback
+    and publication remain later work.
 servers:
   - url: http://localhost:3000/api/v1
 paths:
@@ -224,6 +224,30 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '410': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
+  /upload-sessions/{sessionId}/complete:
+    post:
+      operationId: completeUploadSession
+      summary: Verify and complete an uploaded source
+      description: Persist the completion intent before storage effects. Returns 202 while the deterministic source is still being reconciled, or 200 after the source is verified and one job is durably queued.
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: Source is verified, the session is COMPLETED and a single processing job is QUEUED.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UploadSessionCreated' }
+        '202':
+          description: Completion intent is durable; storage reconciliation remains pending.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UploadSessionCreated' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /videos/{videoId}:
     get:
       operationId: getVideoStatus
@@ -249,7 +273,15 @@ paths:
                   attempt_count: { type: integer, minimum: 0, maximum: 3 }
                   max_attempts: { type: integer, minimum: 1, maximum: 3 }
                   can_play: { type: boolean }
-                  error: { type: [object, 'null'] }
+                  error:
+                    oneOf:
+                      - type: object
+                        additionalProperties: false
+                        required: [code, message]
+                        properties:
+                          code: { type: string }
+                          message: { type: string }
+                      - type: 'null'
         '404':
           $ref: '#/components/responses/Problem'
 components:

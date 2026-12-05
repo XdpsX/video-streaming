@@ -6,7 +6,9 @@ export type UploadErrorCode =
   | 'CAPACITY_FULL'
   | 'IDEMPOTENCY_CONFLICT'
   | 'INVALID_REQUEST'
-  | 'STORAGE_UNAVAILABLE';
+  | 'STORAGE_UNAVAILABLE'
+  | 'PARTS_INCOMPLETE'
+  | 'SOURCE_IDENTITY_MISMATCH';
 
 export class UploadDomainError extends Error {
   constructor(

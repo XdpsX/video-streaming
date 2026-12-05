@@ -52,15 +52,21 @@ Start/Resume disable overlapping actions while busy. Pause cancels the current o
 
 Open the web app after an interrupted upload. Reselect the original file and choose **Resume saved upload**. The browser recomputes the full-file SHA-256 before calling session/part APIs. A mismatch stops before any storage request. For a matching file, the API reconciles current SeaweedFS parts with PostgreSQL receipts, and the browser sends only missing parts. If a PUT response is ambiguous, the client settles sibling requests and checks actual storage before retrying; a valid stored part is recorded without retransmission. Retries are bounded to three batch attempts. A lost create response preserves the original title and idempotency key; the same file content is matched by SHA-256, filename and size, not its mutable last-modified timestamp. A COMPLETING session is polled; an expired session is not revived. Resume has real Chrome evidence for this local configuration; see [resume evidence](experiments/upload-resume.md).
 
+## Complete an upload
+
+After every part is confirmed, choose **Complete upload**. The browser rechecks the selected file identity and current part receipts, then asks the API to persist a COMPLETING intent. The API checks actual part numbers and sizes, assembles the object, streams it to verify the declared size and SHA-256, and commits the session, QUEUED video, one job and reservation transfer in one PostgreSQL transaction. Repeated requests observe the same session/job. A missing part returns the live session to UPLOADING without extending its original expiration; a source identity mismatch marks the upload FAILED and releases its session reservation. QUEUED means the bytes were verified and admitted for validation; it does not mean the file is playable.
+
+The current API process performs one bounded reconciliation attempt after persisting intent. If storage or the database result remains uncertain, the page shows pending completion and allows retrying the same session. Automatic takeover after API/worker restart and safe expiration cleanup belong to the following recovery work and are not yet available. Completion has not passed real PostgreSQL, SeaweedFS and Chrome acceptance in this workspace; see [completion evidence](experiments/upload-completion.md).
+
 To reproduce the browser check, start PostgreSQL, SeaweedFS and the API as described above, ensure Google Chrome is installed, then run:
 
 ```powershell
 npm run test:upload-browser
 ```
 
-The test starts Vite on loopback and uses the running API/storage. It creates and removes only its own upload resources. It does not complete the multipart upload or verify the assembled object digest. The test injects a 403 expired-URL response at the browser boundary; it does not establish SeaweedFS expiry behavior in that exact flow.
+The suite starts Vite on loopback and uses the running API/storage. The resume scenario creates/removes its own multipart resources and injects a 403 expired-URL response at the browser boundary; it does not establish SeaweedFS expiry behavior in that exact flow. The completion scenario sends a generated three-part file through the browser UI and checks that the UI observes the queued result. PostgreSQL job/reservation assertions are in the API integration suite. Neither scenario passed in the current workspace because the Docker engine and PostgreSQL endpoint were unavailable.
 
-Completion, job creation and playback are not implemented yet. Initial-upload evidence and limits are in [initial upload evidence](experiments/upload-initial-upload.md).
+Job execution and playback are not implemented. Initial-upload evidence and limits are in [initial upload evidence](experiments/upload-initial-upload.md).
 
 ## SeaweedFS browser spike
 

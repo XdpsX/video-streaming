@@ -13,7 +13,7 @@
   "scripts": {
     "build": "tsc -b",
     "migrate:latest": "node --env-file-if-exists=../../.env ./scripts/migrate.mjs",
-    "test": "node --env-file-if-exists=../../.env --import tsx --test test/admission.test.ts test/migrations.test.ts test/upload-sessions.test.ts"
+    "test": "node --env-file-if-exists=../../.env --import tsx --test test/admission.test.ts test/migrations.test.ts test/upload-sessions.test.ts test/completion-lease-policy.test.ts"
   },
   "dependencies": {
     "@video-streaming/core": "*",

@@ -1,6 +1,6 @@
 # System Design — Initial Synthesis
 
-**Status:** Express runs liveness/readiness and upload-session/part/heartbeat routes. PostgreSQL admission and receipt reconciliation, the SeaweedFS S3 adapter, direct browser upload and reload/resume have passed local PostgreSQL, SeaweedFS and Chrome checks; two resume review findings have regression fixes and await independent re-review. Completion, processing, playback and publication remain intended design. See [progress](../05-implementation/progress.md), [storage evidence](../05-implementation/experiments/local-runtime-and-storage.md), [database correction evidence](../05-implementation/experiments/database-admission-corrections.md), [initial upload evidence](../05-implementation/experiments/upload-initial-upload.md) and [resume evidence](../05-implementation/experiments/upload-resume.md).
+**Status:** Express runs liveness/readiness, upload coordination, completion and minimal video-status routes. PostgreSQL admission, receipt reconciliation and the SeaweedFS multipart adapter have real-service evidence. Completion code persists ownership, hashes the assembled source and atomically queues one job; PostgreSQL/SeaweedFS/Chrome acceptance for this slice is pending because local services were unavailable during the current run. Job execution, recovery, playback and publication remain unimplemented. See [progress](../05-implementation/progress.md), [completion evidence](../05-implementation/experiments/upload-completion.md), [storage evidence](../05-implementation/experiments/local-runtime-and-storage.md), [database correction evidence](../05-implementation/experiments/database-admission-corrections.md), [initial upload evidence](../05-implementation/experiments/upload-initial-upload.md) and [resume evidence](../05-implementation/experiments/upload-resume.md).
 
 [Requirements](../01-context/requirements-and-constraints.md) · [Decision log](../04-decisions/technical-decisions.md) · [Vietnamese version](system-design.vi.md).
 
@@ -10,9 +10,9 @@ See the shared [architecture and flow diagrams](diagrams.md). Media delivery is 
 
 | Role | Responsibility | Current technology status |
 |---|---|---|
-| Web page | Upload, resume, status and playback UI | React + TypeScript + Vite hashes in a Web Worker, restores saved create payload after reload, reconciles ambiguous PUTs before retry and resumes by rehashing the reselected file; independent re-review is pending |
-| Backend API | HTTP coordination, validation, status and published-media reads | Node.js + TypeScript + Express exposes initial upload coordination routes; completion and media reads are unimplemented |
-| Durable data store | Video/session/job records | PostgreSQL 18.6 and Knex admission, ownership and receipt code exist; job/complete lifecycle is not implemented |
+| Web page | Upload, resume, completion and status UI | React + TypeScript + Vite hashes in a Web Worker, restores the saved session after reload, reconciles ambiguous part PUTs, rechecks file identity and confirmed parts before completion, then polls persisted state |
+| Backend API | HTTP coordination, validation, status and published-media reads | Node.js + TypeScript + Express includes source completion and a minimal video-status read; media delivery is not implemented |
+| Durable data store | Video/session/job records | PostgreSQL 18.6 and Knex admission, completion ownership, atomic queue admission and receipt code exist; job execution is not implemented |
 | Object storage | Source/output bytes | SeaweedFS 4.55 S3 adapter supports multipart initiation, part validation/listing, signing and source streaming; initial browser upload passed CORS/ETag and receipt checks |
 | Worker | Long-running work | Separate Node.js/TypeScript process is scaffolded; job claiming, FFmpeg/ffprobe and recovery are not implemented |
 | Media delivery endpoint | Serve playlists/segments | Intended publication-checked API streaming route; not implemented or verified |

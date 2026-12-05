@@ -62,6 +62,33 @@ test('rejects an unknown upload-session state received from the API', async () =
   });
 });
 
+test('accepts a validated pending completion response and sends only the session request', async () => {
+  const originalFetch = globalThis.fetch;
+  let request: { url: string; method?: string } | undefined;
+  globalThis.fetch = async (input, init) => {
+    request = { url: String(input), ...(init?.method ? { method: init.method } : {}) };
+    return new Response(JSON.stringify({
+      video_id: 'video-1', session_id: 'session-1', state: 'COMPLETING', status_url: '/api/v1/upload-sessions/session-1',
+      expires_at: '2026-12-03T00:00:00.000Z', declared_size: 1024, part_size: 16_777_216, part_count: 1,
+    }), { status: 202, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const session = await uploadApi.completeSession('session-1');
+    assert.equal(session.state, 'COMPLETING');
+    assert.deepEqual(request, { url: '/api/v1/upload-sessions/session-1/complete', method: 'POST' });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('validates persisted video status and its error payload', async () => {
+  await withResponse({ video_id: 'video-1', state: 'QUEUED', attempt_count: 0, max_attempts: 3, can_play: false, error: null }, async () => {
+    assert.deepEqual(await uploadApi.getVideoStatus('video-1'), {
+      video_id: 'video-1', state: 'QUEUED', attempt_count: 0, max_attempts: 3, can_play: false, error: null,
+    });
+  });
+});
+
 test('rejects malformed part data instead of accepting a cast response', async () => {
   await withResponse({ parts: [{ part_number: 1, etag: '"part"', size: '1024', confirmed: true }], missing_part_numbers: [] }, async () => {
     await assert.rejects(

@@ -1,6 +1,6 @@
 # API Contract — MVP Draft
 
-**Status:** Create/read/part-URL/receipt/list/heartbeat operations and browser resume are implemented in Express/React and have focused real-service checks; the resume slice awaits independent review. Completion, video status, playback and publication remain intended behavior. The [OpenAPI 3.1 schema](../../apps/api/openapi.yaml) is the detailed HTTP contract.
+**Status:** Create/read/part-URL/receipt/list/heartbeat, browser resume, upload completion and minimal video-status reads are implemented in Express/React. Completion still awaits real PostgreSQL, SeaweedFS and Chrome acceptance evidence. Job execution, playback and publication remain intended behavior. The [OpenAPI 3.1 schema](../../apps/api/openapi.yaml) is the detailed HTTP contract.
 
 [Data model](data-and-states.md) · [System design](system-design.md) · [Decisions](../04-decisions/technical-decisions.md) · [Vietnamese version](api-contract.vi.md).
 
@@ -24,7 +24,7 @@ API prefix: `/api/v1`.
 | `POST /upload-sessions/{id}/heartbeat` | Conditionally renew a still-valid active upload | `200` with activity/expiration times |
 | `POST /upload-sessions/{id}/complete` | Durably own COMPLETING intent, verify receipts/storage under current ownership and coordinate completion; earlier preflight does not replace final verification | `202` while completion/reconciliation continues; `200` if already COMPLETED |
 | `GET /videos` | Cursor-paginated video/status listing with server-enforced limits | `200` |
-| `GET /videos/{id}` | State/stage, attempt count, failure and playability | `200` even for failed jobs, whose errors appear in the body |
+| `GET /videos/{id}` | Minimal current state, attempt count/limit, failure and playability | `200` even for failed jobs, whose error code/message appear in the body; detailed processing stage is future work |
 | `GET /videos/{id}/playback` | Describe published playback | `200` manifest URL when READY; `409 VIDEO_NOT_READY` while pending/processing |
 
 `202` means durably accepted, not processed/playable. `201` creates a session resource, not necessarily a ready multipart upload. Check state before continuing.
@@ -66,7 +66,7 @@ Two seconds is the initial visible-tab polling interval, not a measured or perma
 - `GET` session and parts do not renew expiration. Part listing reflects actual storage and repairs valid persisted receipts to match its current ETag/size under a live `UPLOADING` guard; wrong-sized or absent parts are not confirmed. Heartbeat extends a still-live `UPLOADING` session to 24 hours from database time.
 - Signed URLs use the browser-reachable SeaweedFS endpoint at signing time. The API does not rewrite their host. SeaweedFS CORS exposes `ETag` to the configured API/Vite origins.
 
-These operations do not complete multipart uploads, create jobs, invoke FFmpeg or mark a video READY. The upload UI keeps the session open after all current parts are verified.
+Create/read/part/receipt/heartbeat operations do not complete multipart uploads. The separate completion operation is offered after all parts are confirmed. Completion verifies the assembled size and SHA-256, then records a single QUEUED job; it does not invoke FFmpeg or mark a video READY.
 
 ## 5. Safe repetition and resume
 

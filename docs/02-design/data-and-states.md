@@ -1,6 +1,6 @@
 # Data and State Design
 
-**Status:** PostgreSQL/Knex admission, session initialization ownership, storage-verified part receipts, and the initial Express upload routes exist. The database corrections passed independent review. Multipart completion, job creation and later lifecycle transitions remain unimplemented. See [database correction evidence](../05-implementation/experiments/database-admission-corrections.md) and [initial upload evidence](../05-implementation/experiments/upload-initial-upload.md).
+**Status:** PostgreSQL/Knex admission, session initialization ownership, storage-verified part receipts, and upload completion routes exist. Completion code verifies source identity and atomically queues one job, but awaits real PostgreSQL, SeaweedFS and Chrome acceptance. Automatic recovery, expiration, job execution and later media transitions remain unimplemented. See [database correction evidence](../05-implementation/experiments/database-admission-corrections.md), [initial upload evidence](../05-implementation/experiments/upload-initial-upload.md) and [completion evidence](../05-implementation/experiments/upload-completion.md).
 
 [System design](system-design.md) · [Decision log](../04-decisions/technical-decisions.md) · [Vietnamese version](data-and-states.vi.md).
 
@@ -134,4 +134,4 @@ Cleanup needs progress records/fields and conditional ownership; file deletion c
 - RETRY_WAIT retains its slot; restart/failure/expiration leak no reservations.
 - READY never points to missing media, deleted attempts or stale output.
 
-Resume/completion routes and later lifecycle transitions remain unimplemented. The timing and processing values above are initial defaults pending their real integration and media evidence.
+Browser resume and upload completion code implement the stated transitions, but completion still awaits real PostgreSQL, SeaweedFS and Chrome acceptance evidence. Automatic restart recovery, expiration, job execution and media transitions remain unimplemented. The processing limits above are initial defaults pending integration and real-media verification.

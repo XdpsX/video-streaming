@@ -66,6 +66,54 @@ export interface UploadRepository {
   savePartReceipt(sessionId: string, receipt: StoredPartReceipt): Promise<'created' | 'replayed'>;
 }
 
+export interface CompletionClaim {
+  sessionId: string;
+  videoId: string;
+  operationToken: string;
+  sourceKey: string;
+  storageUploadId: string;
+  declaredSize: number;
+  partSize: number;
+  partCount: number;
+  identityDigest: string;
+}
+
+export interface VerifiedUploadSource {
+  size: number;
+  sha256: string;
+}
+
+export interface VideoStatusRecord {
+  videoId: string;
+  state: 'UPLOADING' | 'QUEUED' | 'PROCESSING' | 'READY' | 'FAILED' | 'EXPIRED';
+  attemptCount: number;
+  maxAttempts: number;
+  canPlay: boolean;
+  error: { code: string; message: string } | null;
+}
+
+export interface UploadCompletionRepository extends UploadRepository {
+  getVideoStatus(videoId: string): Promise<VideoStatusRecord | null>;
+  beginCompletion(sessionId: string): Promise<void>;
+  claimCompletion(sessionId: string, leaseSeconds: number): Promise<CompletionClaim | null>;
+  renewCompletion(sessionId: string, operationToken: string, leaseSeconds: number): Promise<boolean>;
+  reconcileCompletionParts(sessionId: string, operationToken: string, parts: StoredPartReceipt[]): Promise<boolean>;
+  resumeUploadAfterMissingParts(sessionId: string, operationToken: string): Promise<boolean>;
+  failCompletion(sessionId: string, operationToken: string): Promise<boolean>;
+  finalizeCompletion(sessionId: string, operationToken: string, source: VerifiedUploadSource): Promise<boolean>;
+}
+
+export interface UploadCompletionStoragePort extends UploadStoragePort {
+  completeMultipart(input: { bucket: string; key: string; uploadId: string; parts: StoredPartReceipt[]; signal?: AbortSignal }): Promise<void>;
+  headSource(input: { bucket: string; key: string; signal?: AbortSignal }): Promise<{ contentLength: number; metadata: Record<string, string> }>;
+  readSource(input: { bucket: string; key: string; signal?: AbortSignal }): Promise<AsyncIterable<Uint8Array> & { destroy?: (error?: Error) => void }>;
+}
+
+export interface UploadCompletionDependencies {
+  repository: UploadCompletionRepository;
+  storage: UploadCompletionStoragePort;
+}
+
 export interface UploadStoragePort {
   readonly bucket: string;
   ensureBucket(signal?: AbortSignal): Promise<void>;
