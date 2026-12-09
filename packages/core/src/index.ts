@@ -1,21 +1,15 @@
 export {
-  createPartUrls,
-  createUploadSession,
-  getUploadParts,
-  getUploadSession,
-  heartbeat,
-  initializeUploadSession,
-  reportPartReceipt,
+  createUploadService,
   type CreateUploadSessionResult,
   type UploadSessionDetails,
+  type UploadService,
 } from './uploads.js';
-export { completeUpload, getVideoStatus, hashUploadSource } from './uploads/completion.js';
+export { hashUploadSource } from './uploads/completion.js';
 export { UploadDomainError, type UploadErrorCode } from './uploads/errors.js';
 export type {
   CreateUploadSessionInput,
   StorageCapacity,
   UploadAdmission,
-  UploadDependencies,
   UploadInitializationClaim,
   UploadRepository,
   UploadSessionRecord,
@@ -23,7 +17,6 @@ export type {
   UploadStoragePort,
   StoredPartReceipt,
   CompletionClaim,
-  UploadCompletionDependencies,
   UploadCompletionRepository,
   UploadCompletionStoragePort,
   VerifiedUploadSource,

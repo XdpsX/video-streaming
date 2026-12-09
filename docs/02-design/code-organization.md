@@ -6,7 +6,7 @@
 
 Keep each responsibility easy to locate and reusable from HTTP, worker and tests. Use Node.js, TypeScript, Express and React with the existing workspace boundaries. The two-week budget favors explicit functions and small interfaces.
 
-These are conventions for new work and incremental refactoring, not a claim that every existing module already complies. The upload application owns typed ports, domain errors, admission/replay/headroom policy, initialization and completion orchestration. `packages/db/src/upload-repository.ts` adapts atomic database operations; the API bootstrap injects it with structural storage and capacity adapters. Routes map domain errors to HTTP, while readiness still probes PostgreSQL directly as an infrastructure check. The core package has no runtime dependency on DB or storage packages. Completion code now verifies the streamed source and atomically queues a job; real-service acceptance remains pending. Automatic recovery and worker job processing have not been implemented.
+These are conventions for new work and incremental refactoring, not a claim that every existing module already complies. The upload application owns typed ports, domain errors, admission/replay/headroom policy, initialization and completion orchestration. API bootstrap calls `createUploadService` once with repository, storage and capacity adapters; routes call named service methods with business inputs. The completion service is composed inside that feature. `packages/db/src/upload-repository.ts` adapts atomic database operations. Routes map domain errors to HTTP, while readiness still probes PostgreSQL directly as an infrastructure check. Core has no runtime dependency on DB or storage packages. Completion verifies the streamed source and atomically queues a job; core/API suites cover these operations against the configured local services, while browser completion acceptance remains pending. Automatic recovery and worker job processing have not been implemented.
 
 Core returns a transport-neutral upload session result with camelCase application fields, a closed state union and a `Date`; it does not construct a status URL or serialize the public JSON. The API route owns that presenter, including the existing snake_case response and `/api/v1/upload-sessions/...` link. Real PostgreSQL/SeaweedFS integration tests live with the API composition project, so core policy tests do not add reverse workspace dependencies.
 
@@ -16,22 +16,26 @@ The target is a pragmatic layered application with narrow ports at external boun
 
 | Location / role | Owns | Keep out |
 |---|---|---|
-| `apps/api/src/main.ts`, API/worker bootstrap | Read validated configuration, create clients/adapters, assemble dependencies, start and stop processes | Upload rules, SQL, per-request client construction |
+| `apps/api/src/main.ts`, API/worker bootstrap | Read validated configuration, create clients/adapters, compose the upload service once, start and stop processes | Upload rules, SQL, per-request client construction |
 | API routes and middleware | Parse HTTP input, validate its shape, map inputs to application calls and results/errors to HTTP/OpenAPI | SQL, direct SDK calls, capacity/lease decisions, retries of mutations |
 | `apps/worker` entrypoint | Schedule finite reconciliation batches, pass cancellation, await shutdown | A second copy of upload orchestration or SQL |
-| `packages/core` application operations | Coordinate upload/admission/ownership/reconciliation; choose when to invoke persistence or storage | Express request/response, HTTP status codes in new domain errors, SDK commands, SQL/query builders |
+| `packages/core` upload service | Close over repository, storage and capacity adapters; coordinate upload/admission/ownership/reconciliation through named methods | Express request/response, HTTP status codes in new domain errors, SDK commands, SQL/query builders |
 | Pure policy functions within a core feature | Derive expected part sizes, evaluate input/state rules and retry eligibility using explicit arguments | I/O, environment variables, timers, system clock reads |
 | Core-owned ports | Describe the persistence, storage and capacity capabilities actually consumed by an operation | Knex/S3 types, generic CRUD, hidden transactions |
 | `packages/db` adapter | SQL, row locking, DB time, guarded mutations and atomic reservation transfers; map rows to plain records | HTTP responses, storage calls, orchestration of the upload workflow |
 | `packages/storage` adapter | Translate explicit operations to S3, pagination, streaming, request timeouts and SDK error normalization | Admission policy, state transitions, DB access |
 | React components | Render fields, progress and actions | Multipart retries, hashing or storage protocols |
 | Feature hook, e.g. `useUpload` | React operation state, cancel/unmount cleanup, connect actions to the controller | PUT scheduling or SQL/storage details |
-| Browser upload controller | File identity, persisted request identity, session orchestration, transfer/retry coordination through dependencies | React hooks, DOM rendering, raw fetch outside the HTTP adapter |
+| Browser upload operations | File identity, saved create-request identity, session orchestration and transfer/retry through direct feature imports | React hook state, DOM rendering, raw fetch outside the HTTP adapter |
 | Browser HTTP, hash and persistence adapters | Fetch/PUT, Web Worker hashing, validated local draft storage | Decisions about the entire workflow |
 
-Call direction: entrypoint → application operation → port → adapter. Construction happens at bootstrap: API and worker create concrete adapters and inject them. Source imports in the target core point to its own contracts; adapters satisfy those contracts through structural typing or type-only imports. Never create a circular workspace/project-reference dependency. Keep browser contracts free of Node-only imports.
+Backend call direction: entrypoint → application operation → port → adapter. API and worker construct concrete adapters at bootstrap. In the browser, the hook calls named upload operations, which import the HTTP/hash/persistence operations they use. Source imports in core point to its own contracts; adapters satisfy those contracts through structural typing or type-only imports. Never create a circular workspace/project-reference dependency. Keep browser contracts free of Node-only imports.
 
 A port is a small TypeScript interface or object of functions. A factory assembles implementations without a DI container. New operations should not receive a Knex instance disguised behind a repository name. Existing concrete imports can remain until their bounded migration is verified; do not describe that interim arrangement as full dependency inversion.
+
+### Readability and dependency construction
+
+Optimize this learning project for a reader tracing one upload from the UI through HTTP, application policy, persistence/storage and back. Keep important steps and their order visible in the call sites. Prefer a direct import for a stable operation used by one feature when replacing it would not improve ownership, lifecycle or test isolation. Inject stateful infrastructure at a clear composition boundary; do not thread a dependency object through every helper just to make it injectable. Keep ports where they protect a real boundary or a meaningful test seam. Comments should explain a non-obvious system-design invariant or ordering constraint, not restate the code.
 
 ### Atomicity belongs in the persistence contract
 
@@ -67,8 +71,8 @@ SOLID concerns responsibilities and contracts; functions and composition can sat
 |---|---|---|
 | Adapter | Use for S3, DB row mapping, browser HTTP/hash/persistence | External API details have one home; partly present already |
 | Repository | Use a small upload persistence interface with atomic domain operations when migrating the current core dependency | Makes the contract explicit; avoid `BaseRepository<T>` and generic CRUD layers |
-| Factory + composition root | Keep `createApp`, `createUploadStorage`, `createUploadController`; assemble them at startup | Explicit lifetime and test substitution without container/decorator machinery |
-| Application service / use case | Named functions for creating sessions, reconciling parts and later completing uploads | Shared by API and worker; no extra one-method controller/service/manager chain |
+| Factory + composition root | Keep `createApp` and `createUploadStorage`; assemble backend resources at startup. Browser upload/resume/completion are module functions | Explicit lifetime for stateful resources; direct feature calls avoid an unnecessary controller factory |
+| Application service / use case | `createUploadService` assembles repository/storage/capacity once and exposes named upload operations | Route calls stay focused on input and HTTP mapping; no per-operation dependency bag |
 | State machine | Closed state types, explicit transition guards and ownership-checked DB mutations | Preserve the durable state model; no state-machine library or class per state is required |
 | Strategy | Use a function parameter where an interchangeable behavior already exists, e.g. hashing | A second real policy may justify expansion; no new abstraction just to name a pattern |
 | Observer / progress callback | Retain bounded progress callbacks from controller to UI | UI notifications are transient; they cannot replace durable job/session state |

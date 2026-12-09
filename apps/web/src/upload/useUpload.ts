@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { createUploadController } from './controller.js';
+import { completeUpload, resumeUpload, upload } from './controller.js';
 import { completionOutcome } from './completion-outcome.js';
 import type { UploadProgress } from './contracts.js';
 import { loadDraft, type UploadDraft } from './persistence.js';
-
-const uploader = createUploadController();
 
 function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError';
@@ -73,7 +71,7 @@ export function useUpload() {
 
   function start(file: File, title: string): Promise<void> {
     return run(async (signal, notify) => {
-      const session = await uploader.upload(file, title, signal, notify);
+      const session = await upload(file, title, signal, notify);
       setCanComplete(true);
       return completedUploadMessage(session.part_count);
     });
@@ -83,7 +81,7 @@ export function useUpload() {
     if (!draft?.session_id) return Promise.resolve();
     const sessionId = draft.session_id;
     return run(async (signal, notify) => {
-      const session = await uploader.resume(file, sessionId, signal, notify);
+      const session = await resumeUpload(file, sessionId, signal, notify);
       if (session.state === 'UPLOADING') {
         setCanComplete(true);
         return 'All stored parts are verified. The source is ready to complete.';
@@ -98,7 +96,7 @@ export function useUpload() {
     if (!draft?.session_id) return Promise.resolve();
     const sessionId = draft.session_id;
     return run(async (signal, notify) => {
-      const session = await uploader.complete(file, sessionId, signal, notify);
+      const session = await completeUpload(file, sessionId, signal, notify);
       const outcome = completionOutcome(session.state);
       setCanComplete(outcome.canComplete);
       return outcome.message;

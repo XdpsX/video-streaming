@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createUploadSession } from '../src/uploads.js';
+import { createUploadService } from '../src/uploads.js';
 import { UploadDomainError } from '../src/uploads/errors.js';
 import type {
   CreateUploadSessionInput,
   UploadInitializationClaim,
-  UploadRepository,
+  UploadCompletionRepository,
   UploadSessionRecord,
   UploadStoragePort,
 } from '../src/uploads/contracts.js';
@@ -41,7 +41,7 @@ const existingSession: UploadSessionRecord = {
   partCount: 1,
 };
 
-function createRepository(overrides: Partial<UploadRepository> = {}): UploadRepository {
+function createRepository(overrides: Partial<UploadCompletionRepository> = {}): UploadCompletionRepository {
   return {
     async findAdmission() { return null; },
     async createAdmission() { return { ...existingAdmission, replayed: false }; },
@@ -55,6 +55,14 @@ function createRepository(overrides: Partial<UploadRepository> = {}): UploadRepo
     async listPartReceipts() { return []; },
     async reconcilePartReceipts() {},
     async savePartReceipt() { return 'created'; },
+    async getVideoStatus() { return null; },
+    async beginCompletion() {},
+    async claimCompletion() { return null; },
+    async renewCompletion() { return true; },
+    async reconcileCompletionParts() { return true; },
+    async resumeUploadAfterMissingParts() { return true; },
+    async failCompletion() { return true; },
+    async finalizeCompletion() { return true; },
     ...overrides,
   };
 }
@@ -72,7 +80,7 @@ const storage: UploadStoragePort = {
 test('same-key replay bypasses an unavailable storage-capacity probe', async () => {
   let capacityReads = 0;
   let createCalls = 0;
-  const result = await createUploadSession({
+  const result = await createUploadService({
     repository: createRepository({
       async findAdmission() { return existingAdmission; },
       async createAdmission() {
@@ -80,15 +88,14 @@ test('same-key replay bypasses an unavailable storage-capacity probe', async () 
         return existingAdmission;
       },
     }),
-    storage,
+    storage: storage as never,
     capacity: {
       async availableBytes() {
         capacityReads += 1;
         throw new Error('capacity probe unavailable');
       },
     },
-    input,
-  });
+  }).createSession(input);
 
   assert.equal(result.replayed, true);
   assert.equal(result.sessionId, existingAdmission.sessionId);
@@ -104,7 +111,7 @@ test('same-key replay bypasses an unavailable storage-capacity probe', async () 
 test('same-key admission committed during a failed capacity probe is replayed', async () => {
   let admissionReads = 0;
   let createCalls = 0;
-  const result = await createUploadSession({
+  const result = await createUploadService({
     repository: createRepository({
       async findAdmission() {
         admissionReads += 1;
@@ -115,10 +122,9 @@ test('same-key admission committed during a failed capacity probe is replayed', 
         return { ...existingAdmission, replayed: false };
       },
     }),
-    storage,
+    storage: storage as never,
     capacity: { async availableBytes() { throw new Error('capacity probe unavailable'); } },
-    input,
-  });
+  }).createSession(input);
 
   assert.equal(result.replayed, true);
   assert.equal(admissionReads, 2);
@@ -127,17 +133,16 @@ test('same-key admission committed during a failed capacity probe is replayed', 
 
 test('new admission fails closed when free storage is below the reserved headroom', async () => {
   let createCalls = 0;
-  await assert.rejects(createUploadSession({
+  await assert.rejects(createUploadService({
     repository: createRepository({
       async createAdmission() {
         createCalls += 1;
         return { ...existingAdmission, replayed: false };
       },
     }),
-    storage,
+    storage: storage as never,
     capacity: { async availableBytes() { return 10 * 1024 ** 3 - 1; } },
-    input,
-  }), (error: unknown) => {
+  }).createSession(input), (error: unknown) => {
     assert.ok(error instanceof UploadDomainError);
     assert.equal(error.code, 'STORAGE_UNAVAILABLE');
     assert.equal(error.retryable, true);

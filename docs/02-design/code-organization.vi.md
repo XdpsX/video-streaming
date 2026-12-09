@@ -6,7 +6,7 @@
 
 Giúp tìm đúng nơi chịu trách nhiệm và dùng lại nghiệp vụ từ HTTP, worker, test. Giữ Node.js, TypeScript, Express, React và các workspace hiện có. Giới hạn hai tuần ưu tiên hàm rõ ràng và interface nhỏ.
 
-Đây là quy ước cho code mới và refactor từng phần, không khẳng định code hiện tại đã tuân thủ đầy đủ. Nghiệp vụ upload hiện sở hữu port có kiểu, domain error, policy admission/replay/headroom và orchestration khởi tạo storage. `packages/db/src/upload-repository.ts` chuyển tiếp tới các thao tác DB nguyên tử hiện có; API bootstrap truyền adapter này cùng storage/capacity adapter bằng structural typing. Route chuyển domain error thành HTTP; readiness vẫn probe PostgreSQL trực tiếp vì đây là kiểm tra hạ tầng. Core không còn dependency runtime tới package DB hoặc storage. Các thao tác DB khác và xử lý job ở worker chưa được chuyển hoặc triển khai. Code completion hiện xác minh source theo luồng và ghi job nguyên tử, còn chờ nghiệm thu dịch vụ thật; recovery chưa triển khai.
+Đây là quy ước cho code mới và refactor từng phần, không khẳng định code hiện tại đã tuân thủ đầy đủ. Nghiệp vụ upload sở hữu port có kiểu, domain error, policy admission/replay/headroom và orchestration khởi tạo/completion. API bootstrap gọi `createUploadService` một lần với repository, storage và capacity adapter; route gọi method nghiệp vụ bằng input cụ thể. Completion service được nối bên trong feature này. `packages/db/src/upload-repository.ts` chuyển tiếp tới các thao tác DB nguyên tử hiện có. Route chuyển domain error thành HTTP; readiness vẫn probe PostgreSQL trực tiếp vì đây là kiểm tra hạ tầng. Core không có runtime dependency tới package DB hoặc storage. Core/API suite bao phủ completion với dịch vụ local đã cấu hình; nghiệm thu browser completion còn mở. Recovery và xử lý job ở worker chưa triển khai.
 
 Core trả kết quả session trung lập với transport, dùng field camelCase, state union kín và `Date`; core không dựng status URL hay serialize JSON công khai. API route sở hữu presenter, gồm JSON snake_case hiện tại và link `/api/v1/upload-sessions/...`. Integration test dùng PostgreSQL/SeaweedFS nằm trong project composition API, để policy test của core không tạo dependency workspace ngược.
 
@@ -16,22 +16,26 @@ Hướng tổ chức là phân lớp thực dụng, dùng port nhỏ tại ranh 
 
 | Vị trí / vai trò | Chịu trách nhiệm | Không đặt ở đây |
 |---|---|---|
-| `apps/api/src/main.ts`, bootstrap API/worker | Đọc config đã kiểm tra, tạo client/adapter, nối dependency, khởi động và dừng process | Quy tắc upload, SQL, tạo client theo từng request |
+| `apps/api/src/main.ts`, bootstrap API/worker | Đọc config đã kiểm tra, tạo client/adapter, ghép upload service một lần, khởi động và dừng process | Quy tắc upload, SQL, tạo client theo từng request |
 | Route và middleware API | Đọc HTTP, kiểm tra cấu trúc đầu vào, gọi nghiệp vụ, chuyển kết quả/lỗi thành HTTP/OpenAPI | SQL, gọi SDK trực tiếp, quyết định capacity/lease, retry mutation |
 | Entrypoint `apps/worker` | Lập lịch batch reconciliation hữu hạn, truyền tín hiệu hủy, chờ shutdown | Bản sao orchestration upload hoặc SQL |
-| Nghiệp vụ ứng dụng trong `packages/core` | Điều phối upload/admission/ownership/reconciliation; quyết định khi nào gọi DB/storage | Express request/response, HTTP status trong lỗi domain mới, SDK command, SQL/query builder |
+| Upload service trong `packages/core` | Giữ repository/storage/capacity adapter trong closure; điều phối upload/admission/ownership/reconciliation qua method có tên rõ | Express request/response, HTTP status trong lỗi domain mới, SDK command, SQL/query builder |
 | Hàm policy thuần trong feature của core | Tính kích thước part, kiểm tra dữ liệu/trạng thái và điều kiện retry từ tham số tường minh | I/O, biến môi trường, timer, tự đọc đồng hồ hệ thống |
 | Port do core sở hữu | Mô tả đúng khả năng persistence/storage/capacity mà nghiệp vụ cần | Type Knex/S3, CRUD tổng quát, transaction ẩn |
 | Adapter `packages/db` | SQL, row lock, giờ DB, mutation có điều kiện và chuyển reservation nguyên tử; đổi row thành record thuần | HTTP response, gọi storage, điều phối toàn bộ upload |
 | Adapter `packages/storage` | Chuyển thao tác thành S3, phân trang, stream, timeout và chuẩn hóa lỗi SDK | Admission policy, chuyển trạng thái, truy cập DB |
 | React component | Hiển thị form, tiến độ và thao tác | Retry multipart, hashing, giao thức storage |
 | Hook theo feature, ví dụ `useUpload` | Trạng thái React, cancel/dọn khi unmount, nối action với controller | Lập lịch PUT hoặc chi tiết SQL/storage |
-| Controller upload browser | Danh tính file/request đã lưu, điều phối session, truyền part và retry qua dependency | React hook, render DOM, fetch trực tiếp ngoài HTTP adapter |
+| Nghiệp vụ upload browser | Danh tính file/request đã lưu, điều phối session, truyền part và retry qua import trực tiếp trong feature | State của React hook, render DOM, fetch trực tiếp ngoài HTTP adapter |
 | Adapter HTTP/hash/persistence browser | Fetch/PUT, hash qua Web Worker, lưu draft local đã kiểm tra | Quyết định toàn bộ workflow |
 
-Luồng gọi: entrypoint → nghiệp vụ ứng dụng → port → adapter. Bootstrap tạo adapter cụ thể và truyền vào cho API/worker. Trong cấu trúc đích, core import contract của chính mình; adapter đáp ứng contract bằng structural typing hoặc import type. Không tạo vòng phụ thuộc workspace/project reference. Contract dùng ở browser không được kéo theo thư viện chỉ chạy trên Node.
+Luồng backend: entrypoint → nghiệp vụ ứng dụng → port → adapter. API và worker tạo adapter cụ thể khi bootstrap. Ở browser, hook gọi các hàm upload có tên rõ; các hàm này import thao tác HTTP/hash/persistence mà chúng dùng. Core import contract của chính mình; adapter đáp ứng contract bằng structural typing hoặc import type. Không tạo vòng phụ thuộc workspace/project reference. Contract dùng ở browser không được kéo theo thư viện chỉ chạy trên Node.
 
 Port chỉ cần là TypeScript interface nhỏ hoặc object chứa hàm. Factory ghép các thành phần, không cần DI container. Không đổi tên Knex thành repository rồi truyền nguyên query builder vào nghiệp vụ. Import cụ thể hiện tại có thể tồn tại trong giai đoạn chuyển đổi có kiểm chứng; không gọi giai đoạn đó là đã đảo ngược phụ thuộc hoàn toàn.
+
+### Khả năng đọc và cách nối dependency
+
+Ưu tiên để người học lần theo một request upload từ UI qua HTTP, policy ứng dụng, persistence/storage. Giữ các bước quan trọng và thứ tự của chúng hiện rõ tại nơi gọi. Ưu tiên import trực tiếp một operation ổn định chỉ dùng trong một feature khi việc thay thế nó không cải thiện ownership, vòng đời hoặc cô lập test. Inject hạ tầng có trạng thái tại ranh giới ghép nối rõ ràng; không truyền một object dependency qua mọi helper chỉ để có thể thay thế khi test. Giữ port khi nó bảo vệ ranh giới thật hoặc tạo seam test có ý nghĩa. Comment nên giải thích invariant của system design hoặc ràng buộc thứ tự khó thấy; không kể lại cú pháp.
 
 ### Tính nguyên tử thuộc contract persistence
 
@@ -67,8 +71,8 @@ SOLID nói về trách nhiệm và contract; có thể áp dụng bằng hàm v�
 |---|---|---|
 | Adapter | S3, mapping row DB, HTTP/hash/persistence browser | Chi tiết bên ngoài nằm một nơi; hiện đã có một phần |
 | Repository | Interface persistence upload nhỏ với thao tác domain nguyên tử khi chuyển dependency của core | Contract rõ; tránh `BaseRepository<T>` và lớp CRUD tổng quát |
-| Factory + composition root | Giữ `createApp`, `createUploadStorage`, `createUploadController`; nối khi startup | Vòng đời và khả năng thay dependency khi test rõ, không cần container/decorator |
-| Application service / use case | Hàm đặt theo hành vi tạo session, đối chiếu part và sau này completion | Dùng chung API/worker; không thêm chuỗi controller/service/manager chỉ chuyển tiếp |
+| Factory + composition root | Giữ `createApp`, `createUploadStorage`; ghép tài nguyên backend khi startup. Upload/resume/completion trên browser là các hàm module | Giữ vòng đời rõ cho tài nguyên có trạng thái; lời gọi trực tiếp trong feature không cần controller factory |
+| Application service / use case | `createUploadService` nối repository/storage/capacity một lần và đưa ra operation upload có tên rõ | Route chỉ xử lý input và HTTP; không truyền dependency bag theo từng operation |
 | State machine | Type state hữu hạn, guard chuyển trạng thái, mutation DB kiểm tra ownership | Giữ state bền vững; chưa cần thư viện hoặc class cho mỗi state |
 | Strategy | Tham số hàm cho hành vi đã thực sự thay thế được, ví dụ hashing | Có policy thứ hai thật mới cân nhắc mở rộng; không tạo abstraction chỉ để có tên pattern |
 | Observer / progress callback | Giữ callback tiến độ từ controller tới UI | Notification UI tạm thời không thay thế state session/job bền vững |

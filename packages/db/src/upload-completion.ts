@@ -170,6 +170,7 @@ export async function finalizeUploadCompletion(
   source: { size: number; sha256: string },
 ): Promise<boolean> {
   return database.transaction(async (transaction) => {
+    // Lock and validate the lease owner and source evidence before changing upload metadata or accepting a job.
     const session = await transaction('upload_sessions').where({ id: sessionId }).forUpdate().first();
     if (!session || !(await ownsCompletion(transaction, sessionId, operationToken))) return false;
     if (source.size !== Number(session.declared_size) || source.sha256 !== session.identity_digest) {
@@ -183,6 +184,7 @@ export async function finalizeUploadCompletion(
     if (!reservation) throw new Error('Upload session does not own a waiting-capacity reservation.');
 
     const jobId = randomUUID();
+    // Job creation, state changes and reservation transfer must commit together.
     await transaction('jobs').insert({
       id: jobId,
       video_id: session.video_id,
@@ -212,6 +214,7 @@ export async function finalizeUploadCompletion(
       holder_type: 'session',
       holder_id: sessionId,
     }).update({ holder_type: 'job', holder_id: jobId, reserved_at: transaction.raw('clock_timestamp()') });
+    // A failed conditional update means an invariant changed; throwing rolls back every metadata change above.
     if (completedSession !== 1 || queuedVideo !== 1 || transferred !== 1) {
       throw new Error('Session, video, job, and waiting reservation must complete atomically.');
     }

@@ -30,6 +30,13 @@ Temporary notes may be removed only after useful decisions, instructions and evi
 - Preserve user files and the existing Git index. Do not reset, stage, commit, delete volumes or broadly clean containers unless separately authorized.
 - Repository planning does not grant cloud spend, public deployment or destruction of unrelated data. Do not expose local services beyond loopback by default.
 
+## Readability for the learning project
+
+- Optimize for a learner following one upload request across the system. Keep the order and responsibility of each design step visible in names and call sites.
+- Prefer a direct import for a stable operation used by one feature when substituting it would not improve ownership, lifecycle or test isolation. Inject infrastructure adapters at a clear composition boundary; do not pass a dependency bag through every helper by default.
+- Add short comments where the reason for an order, guard or recovery boundary is not obvious from the code. Explain the relevant system-design invariant; do not narrate syntax or repeat a function name.
+- Keep these readability choices subordinate to validation, transaction atomicity, operation ownership, cancellation and error behavior. Do not remove a port or transaction boundary merely to reduce indirection.
+
 ## Documentation and reporting
 
 - Write durable docs and code so they remain understandable without task plans, issue trackers or chat history. Name files, modules, tests and headings by domain responsibility or observable behavior, not milestone/issue identifiers, model names or agent names. Explain the actual behavior and rationale instead of saying "as decided in task X" or "implemented by model Y". A traceability link may supplement a complete explanation; it must not carry the explanation.

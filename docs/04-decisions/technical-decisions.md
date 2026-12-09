@@ -254,4 +254,16 @@ Entries preserve alternatives and decisions over time. ADR-012 is historical and
 
 **Trade-offs:** some contracts/mapping and regression work are added. Keep transaction/ownership rules explicit; a repository must not fragment atomic reservation changes or hide storage I/O in transactions. No CQRS/event-sourcing/saga framework, new DBMS, framework substitution or extra runtime service follows from this decision.
 
-**Status and verification:** documentation direction established; code migration is pending. First address the recorded type-safety/error/readability findings, then independently review before migrating the backend boundaries. Typecheck source and tests; retain real PostgreSQL, storage and browser checks for behavior they alone can demonstrate. Reconsider additional abstraction only for a concrete new requirement.
+**Status and verification:** the upload boundary is implemented with core-owned repository/storage/capacity ports. API bootstrap composes adapters once through `createUploadService`; the DB adapter retains ownership and transaction rules. Core tests pass 12/12 and API integration/contract tests pass 24/24 against configured PostgreSQL and storage; typecheck passes. Browser end-to-end verification after the readability refactor remains open. This refactor does not implement worker recovery or job processing. ADR-018 narrows how dependency injection is applied while preserving these layer boundaries.
+
+## ADR-018 — Readable dependency construction
+
+**Problem:** applying dependency inversion everywhere can make a learner trace bags of function-valued dependencies through helpers that have no independent lifecycle or substitution need. The layer boundaries still need explicit adapters and testable ownership.
+
+**Decision:** keep ADR-017's workspace, layer, port and atomicity direction. Clarify its default: prefer a direct import for a stable, feature-local operation when replacement adds no meaningful isolation or lifecycle control. Inject stateful infrastructure and policies that genuinely vary at the composition boundary. Do not require every operation to accept a dependency object. Explain non-obvious system-design ordering and invariants with short comments. Keep validation, transaction ownership and recovery boundaries intact.
+
+**Alternatives and rationale:** mandatory injection makes simple call paths harder to follow without adding a useful seam; removing all injection would couple infrastructure lifetimes and weaken focused tests. A selective approach keeps the boundaries that protect real behavior while reducing incidental indirection for learners.
+
+**Trade-offs:** some stable leaf operations will be less replaceable in isolation. If a real second implementation, lifecycle need or difficult behavioral test appears, introduce an explicit seam at that boundary rather than restoring dependency bags by default. No change to stack, API, data model or runtime behavior is authorized by this decision.
+
+**Status and verification:** accepted as the readability guideline. Browser upload/resume/completion use module functions and direct feature imports; backend upload operations use a service that closes over adapters once. Web and core tests pass 30/30 and 12/12; API integration tests pass 24/24, and typecheck passes. The API suite exercises configured PostgreSQL and storage. Browser end-to-end acceptance after the refactor remains open. Preserve ADR-017's layer direction and apply this narrower rule where a real replacement or lifecycle need does not justify injection.

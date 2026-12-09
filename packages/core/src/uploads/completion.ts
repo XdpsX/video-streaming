@@ -113,20 +113,20 @@ export async function hashUploadSource(
 }
 
 async function verifyStoredSource(
-  dependencies: UploadCompletionDependencies,
+  storage: UploadCompletionDependencies['storage'],
   claim: CompletionClaim,
   signal: AbortSignal,
 ): Promise<VerifiedUploadSource> {
-  const head = await dependencies.storage.headSource({
-    bucket: dependencies.storage.bucket,
+  const head = await storage.headSource({
+    bucket: storage.bucket,
     key: claim.sourceKey,
     signal: boundedSignal(signal),
   });
   if (head.contentLength !== claim.declaredSize) {
     throw new UploadDomainError('SOURCE_IDENTITY_MISMATCH', 'Assembled source size does not match the declared upload size.');
   }
-  const stream = await dependencies.storage.readSource({
-    bucket: dependencies.storage.bucket,
+  const stream = await storage.readSource({
+    bucket: storage.bucket,
     key: claim.sourceKey,
     signal,
   });
@@ -138,7 +138,7 @@ async function verifyStoredSource(
 }
 
 async function withLease<T>(
-  dependencies: UploadCompletionDependencies,
+  repository: UploadCompletionDependencies['repository'],
   claim: CompletionClaim,
   operation: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
@@ -149,7 +149,7 @@ async function withLease<T>(
   const timer = setInterval(() => {
     if (renewing || lost) return;
     renewing = true;
-    void dependencies.repository.renewCompletion(claim.sessionId, claim.operationToken, OPERATION_LEASE_SECONDS)
+    void repository.renewCompletion(claim.sessionId, claim.operationToken, OPERATION_LEASE_SECONDS)
       .then((owned) => {
         if (!owned) {
           lost = true;
@@ -176,39 +176,46 @@ async function withLease<T>(
 }
 
 async function tryVerifyExistingSource(
-  dependencies: UploadCompletionDependencies,
+  storage: UploadCompletionDependencies['storage'],
   claim: CompletionClaim,
   signal: AbortSignal,
 ): Promise<VerifiedUploadSource | null> {
   try {
-    return await verifyStoredSource(dependencies, claim, signal);
+    return await verifyStoredSource(storage, claim, signal);
   } catch (error) {
     if (isMissingObject(error)) return null;
     throw error;
   }
 }
 
-async function reconcileClaim(dependencies: UploadCompletionDependencies, claim: CompletionClaim): Promise<void> {
-  await withLease(dependencies, claim, async (signal) => {
-    let source = await tryVerifyExistingSource(dependencies, claim, signal);
+async function reconcileClaim(
+  repository: UploadCompletionDependencies['repository'],
+  storage: UploadCompletionDependencies['storage'],
+  claim: CompletionClaim,
+): Promise<void> {
+  await withLease(repository, claim, async (signal) => {
+    let source = await tryVerifyExistingSource(storage, claim, signal);
     if (!source) {
-      const parts = await dependencies.storage.listParts({
-        bucket: dependencies.storage.bucket,
+      const parts = await storage.listParts({
+        bucket: storage.bucket,
         key: claim.sourceKey,
         uploadId: claim.storageUploadId,
         signal: boundedSignal(signal),
       });
       if (!validParts(claim, parts)) {
-        if (await dependencies.repository.resumeUploadAfterMissingParts(claim.sessionId, claim.operationToken)) {
+        // Return the session to UPLOADING only while this token still owns it, so missing parts can be sent again.
+        if (await repository.resumeUploadAfterMissingParts(claim.sessionId, claim.operationToken)) {
           throw new UploadDomainError('PARTS_INCOMPLETE', 'One or more stored parts are missing or have an invalid size. Upload the missing parts and try again.');
         }
+        // A stale owner must stop without changing the current owner's session.
         return;
       }
-      const reconciled = await dependencies.repository.reconcileCompletionParts(claim.sessionId, claim.operationToken, parts);
+      const reconciled = await repository.reconcileCompletionParts(claim.sessionId, claim.operationToken, parts);
+      // Reconciliation is conditional on the lease token; if it fails, do not complete storage under stale ownership.
       if (!reconciled) return;
       try {
-        await dependencies.storage.completeMultipart({
-          bucket: dependencies.storage.bucket,
+        await storage.completeMultipart({
+          bucket: storage.bucket,
           key: claim.sourceKey,
           uploadId: claim.storageUploadId,
           parts: [...parts].sort((left, right) => left.partNumber - right.partNumber),
@@ -218,40 +225,50 @@ async function reconcileClaim(dependencies: UploadCompletionDependencies, claim:
         if (!isAmbiguousCompletionFailure(error)) throw error;
         // An ambiguous response may follow a successful assembly; inspect the deterministic object.
       }
-      source = await tryVerifyExistingSource(dependencies, claim, signal);
+      source = await tryVerifyExistingSource(storage, claim, signal);
+      // Keep completion intent for a later reconciliation when assembly may have succeeded but its object is not visible yet.
       if (!source) return;
     }
 
-    const finalized = await dependencies.repository.finalizeCompletion(claim.sessionId, claim.operationToken, source);
+    // The adapter atomically saves the verified source, job and reservation transfer under this lease token.
+    const finalized = await repository.finalizeCompletion(claim.sessionId, claim.operationToken, source);
+    // A failed conditional finalization means this caller cannot claim the session reached COMPLETED.
     if (!finalized) return;
   }).catch(async (error: unknown) => {
     if (error instanceof UploadDomainError && error.code === 'SOURCE_IDENTITY_MISMATCH') {
-      if (await dependencies.repository.failCompletion(claim.sessionId, claim.operationToken)) throw error;
+      // Report a terminal mismatch only after the current owner successfully records FAILED.
+      if (await repository.failCompletion(claim.sessionId, claim.operationToken)) throw error;
+      // Losing ownership is not evidence that the source mismatch was committed.
       return;
     }
+    // The session was returned to UPLOADING, so let the caller upload the missing parts again.
     if (error instanceof UploadDomainError && error.code === 'PARTS_INCOMPLETE') throw error;
+    // Preserve the intent after an ambiguous storage result so a later call can inspect the deterministic object.
     if (isAmbiguousCompletionFailure(error)) return;
+    // Surface other failures; the persisted intent can be retried explicitly without treating this call as complete.
     throw error;
   });
 }
 
-export async function completeUpload(
-  dependencies: UploadCompletionDependencies,
-  sessionId: string,
-): Promise<UploadSessionDetails> {
-  await dependencies.repository.beginCompletion(sessionId);
-  const claim = await dependencies.repository.claimCompletion(sessionId, OPERATION_LEASE_SECONDS);
-  if (claim) await reconcileClaim(dependencies, claim);
-  const current = await dependencies.repository.getSessionRecord(sessionId);
-  if (!current) throw new UploadDomainError('NOT_FOUND', 'Upload session was not found.');
-  return details(current);
-}
+export function createUploadCompletionService(dependencies: UploadCompletionDependencies) {
+  const { repository, storage } = dependencies;
 
-export async function getVideoStatus(
-  dependencies: Pick<UploadCompletionDependencies, 'repository'>,
-  videoId: string,
-): Promise<VideoStatusRecord> {
-  const status = await dependencies.repository.getVideoStatus(videoId);
-  if (!status) throw new UploadDomainError('NOT_FOUND', 'Video was not found.');
-  return status;
+  return {
+    async complete(sessionId: string): Promise<UploadSessionDetails> {
+      // Persist intent first so a retry can recover after a lost API response.
+      await repository.beginCompletion(sessionId);
+      // Only the current lease owner may reconcile storage and finalize the source.
+      const claim = await repository.claimCompletion(sessionId, OPERATION_LEASE_SECONDS);
+      if (claim) await reconcileClaim(repository, storage, claim);
+      const current = await repository.getSessionRecord(sessionId);
+      if (!current) throw new UploadDomainError('NOT_FOUND', 'Upload session was not found.');
+      return details(current);
+    },
+
+    async getVideoStatus(videoId: string): Promise<VideoStatusRecord> {
+      const status = await repository.getVideoStatus(videoId);
+      if (!status) throw new UploadDomainError('NOT_FOUND', 'Video was not found.');
+      return status;
+    },
+  };
 }

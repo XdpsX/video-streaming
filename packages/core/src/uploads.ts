@@ -1,10 +1,14 @@
 import { UploadDomainError } from './uploads/errors.js';
+import { createUploadCompletionService } from './uploads/completion.js';
 import type {
   CreateUploadSessionInput,
-  UploadDependencies,
+  UploadCompletionDependencies,
   UploadSessionRecord,
   StorageCapacity,
+  UploadRepository,
+  UploadStoragePort,
   UploadSessionState,
+  VideoStatusRecord,
 } from './uploads/contracts.js';
 
 const MIN_STORAGE_HEADROOM_BYTES = 10 * 1024 ** 3;
@@ -35,13 +39,13 @@ function sessionDetails(record: UploadSessionRecord): UploadSessionDetails {
   };
 }
 
-async function requireSession(repository: UploadDependencies['repository'], sessionId: string): Promise<UploadSessionRecord> {
+async function requireSession(repository: UploadRepository, sessionId: string): Promise<UploadSessionRecord> {
   const record = await repository.getSessionRecord(sessionId);
   if (!record) throw new UploadDomainError('NOT_FOUND', 'Upload session was not found.');
   return record;
 }
 
-async function requireLiveUpload(record: UploadSessionRecord, repository: UploadDependencies['repository']): Promise<void> {
+async function requireLiveUpload(record: UploadSessionRecord, repository: UploadRepository): Promise<void> {
   if (record.state !== 'UPLOADING' || !record.storageUploadId) {
     throw new UploadDomainError('INVALID_STATE', 'Upload session is not accepting part operations.');
   }
@@ -50,14 +54,17 @@ async function requireLiveUpload(record: UploadSessionRecord, repository: Upload
   }
 }
 
-export async function initializeUploadSession(
-  dependencies: UploadDependencies & { sessionId: string },
+async function initializeUploadSession(
+  repository: UploadRepository,
+  storage: UploadStoragePort,
+  sessionId: string,
 ): Promise<UploadSessionRecord | null> {
-  const { repository, storage, sessionId } = dependencies;
+  // Persist one lease owner before making storage calls.
   const claim = await repository.claimInitialization(sessionId, 120);
   if (!claim) return repository.getSessionRecord(sessionId);
 
   let existing: Array<{ uploadId: string; initiatedAt: Date | undefined }> = [];
+  // Storage requests stay outside database transactions; the lease protects later attachment.
   try {
     await storage.ensureBucket(AbortSignal.timeout(30_000));
     if (!claim.storageUploadId) {
@@ -94,13 +101,14 @@ export async function initializeUploadSession(
     }
   }
   if (!uploadId) throw new Error('Storage initialization did not produce a multipart upload ID.');
+  // The operation token prevents a stale initializer from attaching its upload.
   const attached = await repository.attachStorageUpload(sessionId, claim.operationToken, uploadId);
   if (!attached) return repository.getSessionRecord(sessionId);
   return repository.getSessionRecord(sessionId);
 }
 
 async function findReplayOrRequireCapacity(
-  repository: UploadDependencies['repository'],
+  repository: UploadRepository,
   capacity: StorageCapacity,
   input: CreateUploadSessionInput,
 ) {
@@ -123,111 +131,120 @@ async function findReplayOrRequireCapacity(
   return null;
 }
 
-export async function createUploadSession(
-  dependencies: UploadDependencies & { capacity: StorageCapacity; input: CreateUploadSessionInput },
-): Promise<CreateUploadSessionResult> {
-  const replay = await findReplayOrRequireCapacity(dependencies.repository, dependencies.capacity, dependencies.input);
-  const admission = replay ?? await dependencies.repository.createAdmission(dependencies.input);
-
-  let record: UploadSessionRecord | null;
-  try {
-    record = await initializeUploadSession({ ...dependencies, sessionId: admission.sessionId });
-  } catch (error) {
-    if (error instanceof UploadDomainError) throw error;
-    throw new UploadDomainError('STORAGE_UNAVAILABLE', 'Storage initialization is pending; retry this request with the same idempotency key.', true);
-  }
-  if (!record) throw new UploadDomainError('NOT_FOUND', 'Upload session was not found.');
-  return { ...sessionDetails(record), replayed: admission.replayed };
+export interface UploadService {
+  createSession(input: CreateUploadSessionInput): Promise<CreateUploadSessionResult>;
+  getSession(sessionId: string): Promise<UploadSessionDetails>;
+  createPartUrls(sessionId: string, partNumbers: number[]): Promise<{ parts: Array<{ part_number: number; method: 'PUT'; url: string; required_headers: Record<string, string>; expires_at: string }> }>;
+  getParts(sessionId: string): Promise<{ parts: Array<{ part_number: number; etag: string; size: number; confirmed: boolean }>; missing_part_numbers: number[] }>;
+  reportPartReceipt(sessionId: string, partNumber: number, etag: string, size: number): Promise<{ part_number: number; etag: string; size: number; confirmed: true }>;
+  heartbeat(sessionId: string): Promise<{ session_id: string; last_activity_at: string; expires_at: string }>;
+  complete(sessionId: string): Promise<UploadSessionDetails>;
+  getVideoStatus(videoId: string): Promise<VideoStatusRecord>;
 }
 
-export async function getUploadSession(dependencies: UploadDependencies & { sessionId: string }): Promise<UploadSessionDetails> {
-  return sessionDetails(await requireSession(dependencies.repository, dependencies.sessionId));
-}
+export function createUploadService(
+  dependencies: UploadCompletionDependencies & { capacity: StorageCapacity },
+): UploadService {
+  const { repository, storage, capacity } = dependencies;
+  const completion = createUploadCompletionService({ repository, storage });
 
-export async function createPartUrls(
-  dependencies: UploadDependencies & { sessionId: string; partNumbers: number[] },
-): Promise<{ parts: Array<{ part_number: number; method: 'PUT'; url: string; required_headers: Record<string, string>; expires_at: string }> }> {
-  const { repository, storage, sessionId, partNumbers } = dependencies;
-  const record = await requireSession(repository, sessionId);
-  await requireLiveUpload(record, repository);
-  if (!Array.isArray(partNumbers) || partNumbers.length < 1 || partNumbers.length > 10 ||
-    partNumbers.some((number) => !Number.isInteger(number) || number < 1 || number > record.partCount) ||
-    new Set(partNumbers).size !== partNumbers.length) {
-    throw new UploadDomainError('INVALID_PART', 'Request one to ten distinct, in-range part numbers.');
-  }
-  const now = await repository.getDatabaseNow();
-  const remainingSeconds = Math.floor((record.expiresAt.getTime() - now.getTime()) / 1000);
-  if (remainingSeconds < 1) throw new UploadDomainError('UPLOAD_EXPIRED', 'Upload session has expired.');
-  const lifetime = Math.min(300, remainingSeconds);
-  const expiresAt = new Date(now.getTime() + lifetime * 1000).toISOString();
-  const parts = await Promise.all(partNumbers.map(async (partNumber) => ({
-    part_number: partNumber,
-    method: 'PUT' as const,
-    url: await storage.signPart({
-      bucket: storage.bucket,
-      key: record.sourceKey,
-      uploadId: record.storageUploadId!,
-      partNumber,
-      expiresInSeconds: lifetime,
-    }),
-    required_headers: {},
-    expires_at: expiresAt,
-  })));
-  return { parts };
-}
+  return {
+    async createSession(input) {
+      const replay = await findReplayOrRequireCapacity(repository, capacity, input);
+      // Reserve the session in PostgreSQL before creating its storage upload.
+      const admission = replay ?? await repository.createAdmission(input);
+      let record: UploadSessionRecord | null;
+      try {
+        record = await initializeUploadSession(repository, storage, admission.sessionId);
+      } catch (error) {
+        if (error instanceof UploadDomainError) throw error;
+        throw new UploadDomainError('STORAGE_UNAVAILABLE', 'Storage initialization is pending; retry this request with the same idempotency key.', true);
+      }
+      if (!record) throw new UploadDomainError('NOT_FOUND', 'Upload session was not found.');
+      return { ...sessionDetails(record), replayed: admission.replayed };
+    },
 
-export async function reportPartReceipt(
-  dependencies: UploadDependencies & { sessionId: string; partNumber: number; etag: string; size: number },
-): Promise<{ part_number: number; etag: string; size: number; confirmed: true }> {
-  const { repository, storage, sessionId, partNumber, etag, size } = dependencies;
-  const record = await requireSession(repository, sessionId);
-  await requireLiveUpload(record, repository);
-  const actualParts = await storage.listParts({
-    bucket: storage.bucket,
-    key: record.sourceKey,
-    uploadId: record.storageUploadId!,
-    signal: AbortSignal.timeout(30_000),
-  });
-  const actual = actualParts.find((part) => part.partNumber === partNumber);
-  if (!actual || actual.etag !== etag || actual.size !== size) {
-    throw new UploadDomainError('INVALID_PART', 'Reported ETag and size do not match the part currently stored.');
-  }
-  await repository.savePartReceipt(sessionId, { partNumber, etag, size });
-  return { part_number: partNumber, etag, size, confirmed: true };
-}
+    async getSession(sessionId) {
+      return sessionDetails(await requireSession(repository, sessionId));
+    },
 
-export async function getUploadParts(
-  dependencies: UploadDependencies & { sessionId: string },
-): Promise<{ parts: Array<{ part_number: number; etag: string; size: number; confirmed: boolean }>; missing_part_numbers: number[] }> {
-  const { repository, storage, sessionId } = dependencies;
-  const record = await requireSession(repository, sessionId);
-  await requireLiveUpload(record, repository);
-  const actualParts = await storage.listParts({ bucket: storage.bucket, key: record.sourceKey, uploadId: record.storageUploadId!, signal: AbortSignal.timeout(30_000) });
-  await repository.reconcilePartReceipts(sessionId, actualParts);
-  const receipts = await repository.listPartReceipts(sessionId);
-  const byReceipt = new Map(receipts.map((receipt) => [receipt.partNumber, receipt]));
-  const valid = new Set<number>();
-  const parts = actualParts.map((part) => {
-    const expectedSize = part.partNumber < record.partCount
-      ? record.partSize
-      : record.declaredSize - record.partSize * (record.partCount - 1);
-    const receipt = byReceipt.get(part.partNumber);
-    const confirmed = part.size === expectedSize && receipt?.etag === part.etag && receipt.size === part.size;
-    if (part.size === expectedSize) valid.add(part.partNumber);
-    return { part_number: part.partNumber, etag: part.etag, size: part.size, confirmed };
-  });
-  const missing_part_numbers = Array.from({ length: record.partCount }, (_, index) => index + 1).filter((partNumber) => !valid.has(partNumber));
-  return { parts, missing_part_numbers };
-}
+    async createPartUrls(sessionId, partNumbers) {
+      const record = await requireSession(repository, sessionId);
+      await requireLiveUpload(record, repository);
+      if (!Array.isArray(partNumbers) || partNumbers.length < 1 || partNumbers.length > 10 ||
+        partNumbers.some((number) => !Number.isInteger(number) || number < 1 || number > record.partCount) ||
+        new Set(partNumbers).size !== partNumbers.length) {
+        throw new UploadDomainError('INVALID_PART', 'Request one to ten distinct, in-range part numbers.');
+      }
+      const now = await repository.getDatabaseNow();
+      const remainingSeconds = Math.floor((record.expiresAt.getTime() - now.getTime()) / 1000);
+      if (remainingSeconds < 1) throw new UploadDomainError('UPLOAD_EXPIRED', 'Upload session has expired.');
+      const lifetime = Math.min(300, remainingSeconds);
+      const expiresAt = new Date(now.getTime() + lifetime * 1000).toISOString();
+      const parts = await Promise.all(partNumbers.map(async (partNumber) => ({
+        part_number: partNumber,
+        method: 'PUT' as const,
+        url: await storage.signPart({
+          bucket: storage.bucket,
+          key: record.sourceKey,
+          uploadId: record.storageUploadId!,
+          partNumber,
+          expiresInSeconds: lifetime,
+        }),
+        required_headers: {},
+        expires_at: expiresAt,
+      })));
+      return { parts };
+    },
 
-export async function heartbeat(
-  dependencies: UploadDependencies & { sessionId: string },
-): Promise<{ session_id: string; last_activity_at: string; expires_at: string }> {
-  const { repository, sessionId } = dependencies;
-  const record = await requireSession(repository, sessionId);
-  if (record.state !== 'UPLOADING') throw new UploadDomainError('INVALID_STATE', 'Only UPLOADING sessions can be renewed.');
-  const expiresAt = await repository.heartbeatSession(sessionId);
-  if (!expiresAt) throw new UploadDomainError('UPLOAD_EXPIRED', 'Upload session has expired.');
-  const lastActivity = await repository.getDatabaseNow();
-  return { session_id: sessionId, last_activity_at: lastActivity.toISOString(), expires_at: expiresAt.toISOString() };
+    async reportPartReceipt(sessionId, partNumber, etag, size) {
+      const record = await requireSession(repository, sessionId);
+      await requireLiveUpload(record, repository);
+      const actualParts = await storage.listParts({
+        bucket: storage.bucket,
+        key: record.sourceKey,
+        uploadId: record.storageUploadId!,
+        signal: AbortSignal.timeout(30_000),
+      });
+      const actual = actualParts.find((part) => part.partNumber === partNumber);
+      if (!actual || actual.etag !== etag || actual.size !== size) {
+        throw new UploadDomainError('INVALID_PART', 'Reported ETag and size do not match the part currently stored.');
+      }
+      await repository.savePartReceipt(sessionId, { partNumber, etag, size });
+      return { part_number: partNumber, etag, size, confirmed: true };
+    },
+
+    async getParts(sessionId) {
+      const record = await requireSession(repository, sessionId);
+      await requireLiveUpload(record, repository);
+      const actualParts = await storage.listParts({ bucket: storage.bucket, key: record.sourceKey, uploadId: record.storageUploadId!, signal: AbortSignal.timeout(30_000) });
+      await repository.reconcilePartReceipts(sessionId, actualParts);
+      const receipts = await repository.listPartReceipts(sessionId);
+      const byReceipt = new Map(receipts.map((receipt) => [receipt.partNumber, receipt]));
+      const valid = new Set<number>();
+      const parts = actualParts.map((part) => {
+        const expectedSize = part.partNumber < record.partCount
+          ? record.partSize
+          : record.declaredSize - record.partSize * (record.partCount - 1);
+        const receipt = byReceipt.get(part.partNumber);
+        const confirmed = part.size === expectedSize && receipt?.etag === part.etag && receipt.size === part.size;
+        if (part.size === expectedSize) valid.add(part.partNumber);
+        return { part_number: part.partNumber, etag: part.etag, size: part.size, confirmed };
+      });
+      const missing_part_numbers = Array.from({ length: record.partCount }, (_, index) => index + 1).filter((partNumber) => !valid.has(partNumber));
+      return { parts, missing_part_numbers };
+    },
+
+    async heartbeat(sessionId) {
+      const record = await requireSession(repository, sessionId);
+      if (record.state !== 'UPLOADING') throw new UploadDomainError('INVALID_STATE', 'Only UPLOADING sessions can be renewed.');
+      const expiresAt = await repository.heartbeatSession(sessionId);
+      if (!expiresAt) throw new UploadDomainError('UPLOAD_EXPIRED', 'Upload session has expired.');
+      const lastActivity = await repository.getDatabaseNow();
+      return { session_id: sessionId, last_activity_at: lastActivity.toISOString(), expires_at: expiresAt.toISOString() };
+    },
+
+    complete: completion.complete,
+    getVideoStatus: completion.getVideoStatus,
+  };
 }

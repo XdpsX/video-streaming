@@ -270,7 +270,7 @@ erDiagram
 
 ## 8. Code responsibilities and dependency direction
 
-**Implemented upload boundary / Ranh giới upload đã triển khai:** core owns upload contracts and admission/replay/headroom policy; the DB adapter implements the persistence port, and bootstrap injects DB, storage and capacity adapters. The API maps domain errors to HTTP. Readiness remains a direct infrastructure probe. Worker job processing, completion and recovery are not represented as implemented. Dotted arrows show contract conformance, not callbacks or new network hops. See [conventions EN](code-organization.md), [VI](code-organization.vi.md).
+**Implemented upload boundary / Ranh giới upload đã triển khai:** core owns upload contracts and admission/replay/headroom policy; API bootstrap calls `createUploadService` once with repository, storage and capacity adapters, and routes call named service operations. Completion is composed inside that feature service. The DB adapter implements atomic persistence operations. The API maps domain errors to HTTP, and readiness remains a direct infrastructure probe. Worker job processing and automatic recovery are not implemented. Dotted arrows show contract conformance, not callbacks or new network hops. See [conventions EN](code-organization.md), [VI](code-organization.vi.md).
 
 ```mermaid
 flowchart TD
@@ -278,8 +278,8 @@ flowchart TD
     bootstrap --> storageAdapter["Storage and capacity adapters"]
     bootstrap --> apiRoutes["API routes: HTTP mapping"]
     bootstrap --> workerEntry["Worker: schedule and cancel"]
-    apiRoutes --> application["Core: application operations and pure policies"]
-    workerEntry --> application
+    bootstrap --> application["Core upload service: adapters composed once"]
+    apiRoutes --> application
     application --> ports["Core-owned typed ports"]
     dbAdapter -.->|"implements"| ports
     storageAdapter -.->|"implements"| ports
@@ -290,7 +290,7 @@ flowchart TD
     controller --> browserAdapters["Validated HTTP, hash and draft adapters"]
 ```
 
-The browser component/hook/controller/transfer split and upload application/adapter boundary are implemented. Dependencies injected through ports still execute real SQL/storage operations. Unit/client and isolated HTTP contract checks for completion pass, but real PostgreSQL/SeaweedFS/Chrome completion assertions remain unrun because local services were unavailable. Automatic recovery and worker job processing remain outside the verified scope. Browser hashing remains a Web Worker, distinct from the backend worker process.
+The browser component/hook/operation/transfer split and upload application/adapter boundary are implemented. Adapters supplied to `createUploadService` execute database/storage operations through their ports. Core and API completion suites pass against the configured local services; post-refactor browser end-to-end checks remain unverified because the API runtime was unavailable. Automatic recovery and worker job processing remain outside the implemented scope. Browser hashing remains a Web Worker, distinct from the backend worker process.
 
 ## Maintenance / Cập nhật
 

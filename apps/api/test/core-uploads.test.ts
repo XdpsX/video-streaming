@@ -11,7 +11,7 @@ import {
   type Database,
 } from '@video-streaming/db';
 import { createStorage, loadStorageConfig, type UploadStorage } from '@video-streaming/storage';
-import { initializeUploadSession } from '../../../packages/core/src/uploads.js';
+import { createUploadService } from '../../../packages/core/src/uploads.js';
 import { createIsolatedDatabase } from '../../../packages/db/test/isolated-database.js';
 
 let database: Database;
@@ -66,14 +66,15 @@ test('a lost multipart initialization response is rediscovered without creating 
 
   try {
     const repository = createUploadRepository(database);
-    const first = await initializeUploadSession({ repository, storage, sessionId: created.sessionId });
+    const uploads = createUploadService({ repository, storage, capacity: { async availableBytes() { return 20 * 1024 ** 3; } } });
+    const first = await uploads.createSession(admissionInput(requestKey));
     assert.equal(first?.state, 'CREATING');
     assert.ok(createdUploadId);
 
     await database('upload_sessions').where({ id: created.sessionId }).update({ operation_token: null, operation_lease_until: null });
-    const second = await initializeUploadSession({ repository, storage, sessionId: created.sessionId });
+    const second = await uploads.createSession(admissionInput(requestKey));
     assert.equal(second?.state, 'UPLOADING');
-    assert.equal(second?.storageUploadId, createdUploadId);
+    assert.equal((await repository.getSessionRecord(created.sessionId))?.storageUploadId, createdUploadId);
     assert.equal((await realList({ bucket: actualStorage.bucket, key: `sources/${created.sessionId}/source` })).length, 1);
   } finally {
     if (createdUploadId) await actualStorage.abortMultipart({ bucket: actualStorage.bucket, key: `sources/${created.sessionId}/source`, uploadId: createdUploadId });
@@ -99,8 +100,12 @@ test('initialization keeps the oldest rediscovered multipart upload and aborts o
     const before = await realStorage.listMultipartUploadsForKey({ bucket: realStorage.bucket, key });
     before.sort((left, right) => (left.initiatedAt?.getTime() ?? 0) - (right.initiatedAt?.getTime() ?? 0) || left.uploadId.localeCompare(right.uploadId));
     const expected = before[0]!.uploadId;
-    const record = await initializeUploadSession({ repository: createUploadRepository(database), storage: realStorage, sessionId: created.sessionId });
-    assert.equal(record?.storageUploadId, expected);
+    const repository = createUploadRepository(database);
+    await createUploadService({
+      repository, storage: realStorage,
+      capacity: { async availableBytes() { return 20 * 1024 ** 3; } },
+    }).createSession(admissionInput(requestKey));
+    assert.equal((await repository.getSessionRecord(created.sessionId))?.storageUploadId, expected);
     const remaining = await realStorage.listMultipartUploadsForKey({ bucket: realStorage.bucket, key });
     assert.deepEqual(remaining.map(({ uploadId }) => uploadId), [expected]);
   } finally {
@@ -142,9 +147,13 @@ test('a stale initializer does not abort a multipart upload attached by its repl
   } as unknown as UploadStorage;
 
   try {
-    const result = await initializeUploadSession({ repository: createUploadRepository(database), storage, sessionId: created.sessionId });
+    const repository = createUploadRepository(database);
+    const result = await createUploadService({
+      repository, storage: storage as never,
+      capacity: { async availableBytes() { return 20 * 1024 ** 3; } },
+    }).createSession(admissionInput(requestKey));
     assert.equal(result?.state, 'UPLOADING');
-    assert.equal(result?.storageUploadId, 'new-owner-upload');
+    assert.equal((await repository.getSessionRecord(created.sessionId))?.storageUploadId, 'new-owner-upload');
     assert.deepEqual(aborted, ['duplicate-upload']);
   } finally {
     await database('capacity_tokens').where({ holder_type: 'session', holder_id: created.sessionId })

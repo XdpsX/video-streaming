@@ -4,7 +4,7 @@ import { hashBlob } from '../src/upload/hash.js';
 import { UploadApiError, UploadNetworkError } from '../src/upload/api.js';
 import { completionOutcome } from '../src/upload/completion-outcome.js';
 import type { UploadDraft } from '../src/upload/persistence.js';
-import { createUploadController, type UploadControllerDependencies } from '../src/upload/controller.js';
+import { mockUploadController, type UploadTestOverrides } from './upload-test-fixture.js';
 
 test('hashBlob computes the SHA-256 digest incrementally', async () => {
   const progress: number[] = [];
@@ -33,13 +33,13 @@ test('hashBlob stops after cancellation without reading the next chunk', async (
   assert.equal(completedChunks, 1);
 });
 
-test('controller saves the idempotency request before POST and uploads with at most two concurrent PUTs', async () => {
+test('controller saves the idempotency request before POST and uploads with at most two concurrent PUTs', async (t) => {
   const file = new File([new Uint8Array(33 * 1024 * 1024)], 'clip.mp4', { type: 'video/mp4' });
   let saved: UploadDraft | undefined;
   let activePuts = 0;
   let peakPuts = 0;
   const reported: number[] = [];
-  const controller = createUploadController({
+  const controller = mockUploadController(t, {
     hash: async () => 'd'.repeat(64),
     loadDraft: () => null,
     saveDraft: (draft) => { saved = draft; },
@@ -72,11 +72,11 @@ test('controller saves the idempotency request before POST and uploads with at m
   assert.equal((saved as { session_id?: string }).session_id, 'session-1');
 });
 
-test('a created session with a different declared file size is rejected before storage access', async () => {
+test('a created session with a different declared file size is rejected before storage access', async (t) => {
   const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4' });
   let storageReads = 0;
   let storagePuts = 0;
-  const controller = createUploadController({
+  const controller = mockUploadController(t, {
     hash: async () => 'd'.repeat(64),
     loadDraft: () => null,
     saveDraft: () => undefined,
@@ -107,7 +107,7 @@ test('a created session with a different declared file size is rejected before s
   assert.equal(storagePuts, 0);
 });
 
-test('a failed part batch cancels and settles sibling PUTs before a retry starts', async () => {
+test('a failed part batch cancels and settles sibling PUTs before a retry starts', async (t) => {
   const file = new File([new Uint8Array(33 * 1024 * 1024)], 'clip.mp4', { type: 'video/mp4' });
   let saved: UploadDraft | null = null;
   let uploadCalls = 0;
@@ -115,7 +115,7 @@ test('a failed part batch cancels and settles sibling PUTs before a retry starts
   let activePuts = 0;
   let peakPuts = 0;
   const callerSignals: AbortController[] = [];
-  const controller = createUploadController({
+  const controller = mockUploadController(t, {
     hash: async () => 'e'.repeat(64),
     loadDraft: () => saved,
     saveDraft: (draft) => { saved = draft; },
@@ -176,7 +176,7 @@ test('a failed part batch cancels and settles sibling PUTs before a retry starts
   }
 });
 
-test('pause waits for delayed sibling PUT settlement before another upload can start', async () => {
+test('pause waits for delayed sibling PUT settlement before another upload can start', async (t) => {
   const file = new File([new Uint8Array(32 * 1024 * 1024)], 'clip.mp4', { type: 'video/mp4' });
   let saved: UploadDraft | null = null;
   let activePuts = 0;
@@ -187,7 +187,7 @@ test('pause waits for delayed sibling PUT settlement before another upload can s
   const bothFirstPutsStarted = new Promise<void>((resolve) => {
     signalAllFirstPutsStarted = resolve;
   });
-  const controller = createUploadController({
+  const controller = mockUploadController(t, {
     hash: async () => 'a'.repeat(64),
     loadDraft: () => saved,
     saveDraft: (draft) => { saved = draft; },
@@ -275,12 +275,12 @@ test('pause waits for delayed sibling PUT settlement before another upload can s
   assert.equal(peakPuts, 2, 'a subsequent operation must not overlap the old sibling PUT');
 });
 
-test('normalized titles reuse the persisted idempotency key after a lost create response', async () => {
+test('normalized titles reuse the persisted idempotency key after a lost create response', async (t) => {
   const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4' });
   let saved: UploadDraft | null = null;
   const requestKeys: string[] = [];
   let createCalls = 0;
-  const dependencies: UploadControllerDependencies = {
+  const dependencies = {
     hash: async () => 'f'.repeat(64),
     loadDraft: () => saved,
     saveDraft: (draft) => { saved = draft; },
@@ -301,17 +301,17 @@ test('normalized titles reuse the persisted idempotency key after a lost create 
       async heartbeat() { return { session_id: 'session-1', last_activity_at: new Date().toISOString(), expires_at: new Date(Date.now() + 86_400_000).toISOString() }; },
     },
     async putPart() { return { etag: '"etag-1"' }; },
-  };
-  const controller = createUploadController(dependencies);
+  } satisfies UploadTestOverrides;
+  const controller = mockUploadController(t, dependencies);
 
   await assert.rejects(controller.upload(file, ' Demo ', new AbortController().signal), /simulated lost response/);
-  await createUploadController(dependencies).upload(file, ' Demo ', new AbortController().signal);
+  await controller.upload(file, ' Demo ', new AbortController().signal);
   assert.equal(dependencies.loadDraft()?.title, 'Demo');
   assert.equal(requestKeys.length, 2);
   assert.equal(requestKeys[0], requestKeys[1], 'retry must reuse the persisted idempotency key');
 });
 
-test('resume hashes the reselected file and uploads only parts missing from storage', async () => {
+test('resume hashes the reselected file and uploads only parts missing from storage', async (t) => {
   const file = new File([new Uint8Array(33 * 1024 * 1024)], 'clip.mp4', { type: 'video/mp4', lastModified: 123 });
   let saved: UploadDraft | null = {
     request_key: 'persisted-request-key', title: 'Clip', filename: file.name, declared_size: file.size,
@@ -320,7 +320,7 @@ test('resume hashes the reselected file and uploads only parts missing from stor
   const requestedParts: number[][] = [];
   const uploadedParts: number[] = [];
   const receiptParts: number[] = [];
-  const controller = createUploadController({
+  const controller = mockUploadController(t, {
     hash: async (input) => { assert.equal(input, file); return 'a'.repeat(64); },
     loadDraft: () => saved,
     saveDraft: (draft) => { saved = draft; },
@@ -350,11 +350,11 @@ test('resume hashes the reselected file and uploads only parts missing from stor
   assert.equal(saved?.request_key, 'persisted-request-key');
 });
 
-test('resume rejects same-name same-size different bytes before requesting storage parts', async () => {
+test('resume rejects same-name same-size different bytes before requesting storage parts', async (t) => {
   const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4', lastModified: 123 });
   let storageReads = 0;
   let storagePuts = 0;
-  const controller = createUploadController({
+  const controller = mockUploadController(t, {
     hash: async () => 'b'.repeat(64),
     loadDraft: () => ({ request_key: 'key-1', title: 'Clip', filename: file.name, declared_size: file.size, last_modified: file.lastModified, identity_algorithm: 'sha256', identity_digest: 'a'.repeat(64), session_id: 'session-1' }),
     saveDraft: () => undefined,
@@ -374,11 +374,11 @@ test('resume rejects same-name same-size different bytes before requesting stora
   assert.equal(storagePuts, 0);
 });
 
-test('resume requests a fresh part URL after storage reports an expired URL', async () => {
+test('resume requests a fresh part URL after storage reports an expired URL', async (t) => {
   const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4', lastModified: 123 });
   let urlRequests = 0;
   const usedUrls: string[] = [];
-  const controller = createUploadController({
+  const controller = mockUploadController(t, {
     hash: async () => 'a'.repeat(64),
     loadDraft: () => ({ request_key: 'key-1', title: 'Clip', filename: file.name, declared_size: file.size, last_modified: file.lastModified, identity_algorithm: 'sha256', identity_digest: 'a'.repeat(64), session_id: 'session-1' }),
     saveDraft: () => undefined,
@@ -405,12 +405,12 @@ test('resume requests a fresh part URL after storage reports an expired URL', as
   assert.equal(urlRequests, 2);
 });
 
-test('an ambiguous PUT is reconciled with storage before any retry', async () => {
+test('an ambiguous PUT is reconciled with storage before any retry', async (t) => {
   const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4', lastModified: 123 });
   let partReads = 0;
   let storagePuts = 0;
   const reported: Array<{ partNumber: number; etag: string; size: number }> = [];
-  const controller = createUploadController({
+  const controller = mockUploadController(t, {
     hash: async () => 'a'.repeat(64),
     loadDraft: () => null,
     saveDraft: () => undefined,
@@ -439,11 +439,11 @@ test('an ambiguous PUT is reconciled with storage before any retry', async () =>
   assert.deepEqual(reported, [{ partNumber: 1, etag: '"stored-etag"', size: file.size }]);
 });
 
-test('an absent part gets no more than three PUT attempts', async () => {
+test('an absent part gets no more than three PUT attempts', async (t) => {
   const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4', lastModified: 123 });
   let partReads = 0;
   let storagePuts = 0;
-  const controller = createUploadController({
+  const controller = mockUploadController(t, {
     hash: async () => 'a'.repeat(64),
     loadDraft: () => null,
     saveDraft: () => undefined,
@@ -458,17 +458,17 @@ test('an absent part gets no more than three PUT attempts', async () => {
     async putPart() { storagePuts += 1; throw new UploadNetworkError('network failure'); },
   });
 
-  await assert.rejects(controller.upload(file, 'Clip', new AbortController().signal), /network failure/);
+  await assert.rejects(controller.upload(file, 'Clip', new AbortController().signal), (error: unknown) => error instanceof UploadNetworkError);
   assert.equal(storagePuts, 3);
   assert.equal(partReads, 3, 'check storage before each retransmission; no lookup is needed after the final failed attempt');
 });
 
-test('resume surfaces an expired session without requesting URLs or uploading', async () => {
+test('resume surfaces an expired session without requesting URLs or uploading', async (t) => {
   const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4', lastModified: 123 });
   let partReads = 0;
   let urlRequests = 0;
   let storagePuts = 0;
-  const controller = createUploadController({
+  const controller = mockUploadController(t, {
     hash: async () => 'a'.repeat(64),
     loadDraft: () => ({ request_key: 'key-1', title: 'Clip', filename: file.name, declared_size: file.size, last_modified: file.lastModified, identity_algorithm: 'sha256', identity_digest: 'a'.repeat(64), session_id: 'session-1' }),
     saveDraft: () => undefined,
@@ -489,7 +489,7 @@ test('resume surfaces an expired session without requesting URLs or uploading', 
   assert.equal(storagePuts, 0);
 });
 
-test('completion verifies the selected file and all stored parts before requesting queue admission', async () => {
+test('completion verifies the selected file and all stored parts before requesting queue admission', async (t) => {
   const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4', lastModified: 123 });
   const draft = {
     request_key: 'key-1', title: 'Clip', filename: file.name, declared_size: file.size,
@@ -502,7 +502,7 @@ test('completion verifies the selected file and all stored parts before requesti
     expires_at: new Date(Date.now() + 86_400_000).toISOString(), declared_size: file.size,
     part_size: 16_777_216, part_count: 1,
   };
-  const controller = createUploadController({
+  const controller = mockUploadController(t, {
     hash: async () => draft.identity_digest,
     loadDraft: () => draft,
     saveDraft: () => undefined,
@@ -523,10 +523,10 @@ test('completion verifies the selected file and all stored parts before requesti
   assert.deepEqual(events, ['get-session', 'get-parts', 'complete']);
 });
 
-test('completion refuses to call the API when any stored part is missing', async () => {
+test('completion refuses to call the API when any stored part is missing', async (t) => {
   const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4', lastModified: 123 });
   let completionRequests = 0;
-  const controller = createUploadController({
+  const controller = mockUploadController(t, {
     hash: async () => 'b'.repeat(64),
     loadDraft: () => ({ request_key: 'key', title: 'Clip', filename: file.name, declared_size: file.size, last_modified: file.lastModified, identity_algorithm: 'sha256', identity_digest: 'b'.repeat(64), session_id: 'session-2' }),
     saveDraft: () => undefined,
@@ -545,7 +545,7 @@ test('completion refuses to call the API when any stored part is missing', async
   assert.equal(completionRequests, 0);
 });
 
-test('completion polling displays UPLOADING and terminal outcomes instead of labeling them pending', async () => {
+test('completion polling displays UPLOADING and terminal outcomes instead of labeling them pending', async (t) => {
   const expected = [
     ['UPLOADING', false, 'Upload returned to the parts stage.'],
     ['FAILED', false, 'Upload failed during source verification.'],
@@ -559,7 +559,7 @@ test('completion polling displays UPLOADING and terminal outcomes instead of lab
       part_size: 16_777_216, part_count: 1,
     });
     let reads = 0;
-    const controller = createUploadController({
+    const controller = mockUploadController(t, {
       hash: async () => 'f'.repeat(64),
       loadDraft: () => ({
         request_key: 'key-1', title: 'Clip', filename: file.name, declared_size: file.size,
@@ -587,10 +587,10 @@ test('completion polling displays UPLOADING and terminal outcomes instead of lab
   }
 });
 
-test('resume returns persisted terminal session states so the hook can disable completion', async () => {
+test('resume returns persisted terminal session states so the hook can disable completion', async (t) => {
   for (const state of ['FAILED', 'EXPIRED'] as const) {
     const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4', lastModified: 123 });
-    const controller = createUploadController({
+    const controller = mockUploadController(t, {
       hash: async () => '9'.repeat(64),
       loadDraft: () => ({
         request_key: 'key-1', title: 'Clip', filename: file.name, declared_size: file.size,

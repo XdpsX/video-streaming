@@ -254,4 +254,16 @@ Các mục giữ lại phương án và quyết định qua thời gian. ADR-012
 
 **Đánh đổi:** thêm một ít contract/mapping và regression check. Giữ transaction/ownership tường minh; repository không được chia nhỏ thay đổi reservation nguyên tử hoặc giấu storage I/O trong transaction. Không kéo theo CQRS/event sourcing/saga framework, DBMS mới, đổi framework hoặc thêm runtime service.
 
-**Trạng thái/kiểm chứng:** đã ghi hướng tổ chức; chưa chuyển đổi code. Sửa finding type safety/lỗi/khả năng đọc trước, review độc lập rồi mới chuyển ranh giới backend. Typecheck source và test; giữ PostgreSQL/storage/browser thật cho hành vi tương ứng. Chỉ xét thêm abstraction khi có yêu cầu cụ thể.
+**Trạng thái/kiểm chứng:** ranh giới upload đã chuyển sang port repository/storage/capacity do core sở hữu. API bootstrap ghép adapter một lần qua `createUploadService`; DB adapter vẫn giữ ownership và transaction. Core test đạt 12/12, API integration/contract đạt 24/24 với PostgreSQL và storage đã cấu hình; typecheck đạt. Kiểm chứng browser end-to-end sau refactor còn mở. Đợt này chưa triển khai worker recovery/job processing. ADR-018 làm rõ cách dùng DI mà vẫn giữ ranh giới layer này.
+
+## ADR-018 — Cách nối dependency dễ đọc
+
+**Bài toán:** áp dụng dependency inversion ở mọi nơi có thể buộc người học lần theo object gồm nhiều hàm qua các helper không có vòng đời hay nhu cầu thay thế riêng. Ranh giới layer vẫn cần adapter tường minh và quyền sở hữu có thể kiểm tra.
+
+**Quyết định:** giữ hướng workspace, layer, port và tính nguyên tử của ADR-017. Làm rõ mặc định: ưu tiên import trực tiếp operation ổn định, chỉ dùng trong feature khi việc thay thế không tạo thêm cô lập hoặc quản lý vòng đời có ý nghĩa. Inject hạ tầng có trạng thái và policy thực sự thay đổi tại ranh giới ghép nối. Không bắt mọi operation nhận object dependency. Dùng comment ngắn cho thứ tự system design và invariant không hiển nhiên. Giữ nguyên validation, ownership transaction và ranh giới recovery.
+
+**Phương án/lý do:** bắt buộc inject mọi thứ khiến đường gọi đơn giản khó đọc mà không tạo seam hữu ích; bỏ toàn bộ injection sẽ ghép chặt vòng đời hạ tầng và làm yếu test tập trung. Cách chọn lọc giữ ranh giới bảo vệ hành vi thật, giảm indirection tình cờ cho người học.
+
+**Đánh đổi:** một số operation ổn định ở tầng lá sẽ khó thay riêng lẻ hơn. Nếu xuất hiện implementation thứ hai, nhu cầu vòng đời hoặc test hành vi khó, tạo seam tường minh đúng ranh giới đó thay vì mặc định khôi phục dependency bag. Quyết định này không cho phép đổi stack, API, data model hay hành vi runtime.
+
+**Trạng thái/kiểm chứng:** chấp nhận làm hướng dẫn khả năng đọc. Upload/resume/completion trên browser dùng hàm module và import trực tiếp trong feature; backend upload dùng service giữ adapter trong closure sau một lần nối. Web/core test đạt 30/30 và 12/12; API integration đạt 24/24, typecheck đạt. API suite chạy với PostgreSQL và storage đã cấu hình. Kiểm chứng browser end-to-end sau refactor còn mở. Giữ hướng layer của ADR-017 và dùng quy tắc hẹp hơn này khi không có nhu cầu thay thế/vòng đời cần inject.

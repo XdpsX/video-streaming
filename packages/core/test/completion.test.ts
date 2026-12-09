@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
-import { completeUpload, hashUploadSource } from '../src/uploads/completion.js';
+import { createUploadCompletionService, hashUploadSource } from '../src/uploads/completion.js';
 import { UploadDomainError } from '../src/uploads/errors.js';
 import type { CompletionClaim, UploadCompletionDependencies, UploadSessionRecord } from '../src/uploads/contracts.js';
 
@@ -70,7 +70,7 @@ test('keeps completion pending when lease loss interrupts source body consumptio
   globalThis.setInterval = ((callback: Parameters<typeof setInterval>[0], delay?: number, ...args: unknown[]) =>
     originalSetInterval(callback, delay === 20_000 ? 5 : delay, ...args)) as typeof setInterval;
   try {
-    const result = await completeUpload({ repository, storage }, record.sessionId);
+    const result = await createUploadCompletionService({ repository, storage }).complete(record.sessionId);
     assert.equal(result.state, 'COMPLETING');
   } finally {
     globalThis.setInterval = originalSetInterval;
@@ -122,7 +122,7 @@ test('assembles current parts, verifies the deterministic source and finalizes w
     async readSource() { return Readable.from([bytes.subarray(0, 5), bytes.subarray(5)]); },
   } as unknown as UploadCompletionDependencies['storage'];
 
-  const result = await completeUpload({ repository, storage }, record.sessionId);
+  const result = await createUploadCompletionService({ repository, storage }).complete(record.sessionId);
   assert.equal(result.state, 'COMPLETED');
   assert.deepEqual(finalized, { size: bytes.length, sha256: digest });
 });
@@ -158,7 +158,7 @@ test('returns a missing-part error only after the repository safely restores UPL
     async readSource() { throw new Error('must not read a missing source'); },
   } as unknown as UploadCompletionDependencies['storage'];
 
-  await assert.rejects(completeUpload({ repository, storage }, record.sessionId),
+  await assert.rejects(createUploadCompletionService({ repository, storage }).complete(record.sessionId),
     (error: unknown) => error instanceof UploadDomainError && error.code === 'PARTS_INCOMPLETE');
   assert.equal(record.state, 'UPLOADING');
   assert.equal(finalized, false);
@@ -200,7 +200,7 @@ function completionWithHeadFailure(error: Error) {
 test('surfaces unexpected storage adapter failures and keeps the durable completion intent', async () => {
   const injected = new TypeError('injected unexpected adapter bug');
   const fixture = completionWithHeadFailure(injected);
-  await assert.rejects(completeUpload(fixture.dependencies, fixture.record.sessionId), (error: unknown) => error === injected);
+  await assert.rejects(createUploadCompletionService(fixture.dependencies).complete(fixture.record.sessionId), (error: unknown) => error === injected);
   assert.equal(fixture.record.state, 'COMPLETING');
   assert.equal(fixture.getFailureWrites(), 0);
 });
@@ -208,7 +208,7 @@ test('surfaces unexpected storage adapter failures and keeps the durable complet
 test('keeps a transient storage timeout pending without clearing completion intent', async () => {
   const timeout = Object.assign(new Error('injected storage timeout'), { name: 'TimeoutError' });
   const fixture = completionWithHeadFailure(timeout);
-  const result = await completeUpload(fixture.dependencies, fixture.record.sessionId);
+  const result = await createUploadCompletionService(fixture.dependencies).complete(fixture.record.sessionId);
   assert.equal(result.state, 'COMPLETING');
   assert.equal(fixture.record.state, 'COMPLETING');
   assert.equal(fixture.getFailureWrites(), 0);
@@ -245,6 +245,6 @@ test('surfaces unexpected multipart completion failures instead of treating them
     async readSource() { throw new Error('must not read a missing source'); },
   } as unknown as UploadCompletionDependencies['storage'];
 
-  await assert.rejects(completeUpload({ repository, storage }, record.sessionId), (error: unknown) => error === injected);
+  await assert.rejects(createUploadCompletionService({ repository, storage }).complete(record.sessionId), (error: unknown) => error === injected);
   assert.equal(record.state, 'COMPLETING');
 });

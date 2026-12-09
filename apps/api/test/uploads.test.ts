@@ -5,6 +5,7 @@ import { createServer, type Server } from 'node:http';
 import { after, before, afterEach, test } from 'node:test';
 import { createUploadRepository, migrateLatest, type Database } from '@video-streaming/db';
 import { createStorage, loadStorageConfig, type UploadStorage } from '@video-streaming/storage';
+import { createUploadService } from '@video-streaming/core';
 import { createHash } from 'node:crypto';
 import { createIsolatedDatabase } from '../../../packages/db/test/isolated-database.js';
 import { createApp } from '../src/app.js';
@@ -59,16 +60,28 @@ async function startApp(
 ): Promise<void> {
   const app = createApp({
     database,
-    uploads: { repository, storage: uploadStorage },
-    completion: { repository, storage: uploadStorage },
-    capacity: { availableBytes },
+    uploads: createUploadService({
+      repository, storage: uploadStorage, capacity: { availableBytes },
+    }),
   });
-  server = createServer(app);
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const address = server.address();
-  assert.ok(address && typeof address === 'object');
-  baseUrl = `http://127.0.0.1:${address.port}`;
+  while (true) {
+    server = createServer(app);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    baseUrl = `http://127.0.0.1:${address.port}`;
+    try {
+      const response = await fetch(`${baseUrl}/health/live`);
+      assert.equal(response.status, 200);
+      return;
+    } catch (error) {
+      const cause = error instanceof Error ? error.cause : undefined;
+      if (!(cause instanceof Error) || cause.message !== 'bad port') throw error;
+      // Fetch rejects reserved port numbers even if the OS assigns one dynamically.
+      await new Promise<void>((resolve, reject) => server.close((closeError) => closeError ? reject(closeError) : resolve()));
+    }
+  }
 }
 
 async function uploadBytes(sessionId: string, bytes: Buffer): Promise<void> {
@@ -424,7 +437,10 @@ test('expired uploads cannot begin completion', async () => {
   await startApp();
   const created = await createSession();
   const sessionId = created.body.session_id!;
-  await database('upload_sessions').where({ id: sessionId }).update({ expires_at: database.raw("clock_timestamp() - interval '1 second'") });
+  await database('upload_sessions').where({ id: sessionId }).update({
+    created_at: database.raw("clock_timestamp() - interval '2 seconds'"),
+    expires_at: database.raw("clock_timestamp() - interval '1 second'"),
+  });
   const response = await fetch(`${baseUrl}/api/v1/upload-sessions/${sessionId}/complete`, { method: 'POST' });
   assert.equal(response.status, 410);
   assert.equal((await database('upload_sessions').where({ id: sessionId }).first())?.state, 'UPLOADING');

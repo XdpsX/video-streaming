@@ -168,3 +168,7 @@ Fresh checks run by the reviewer:
 The timer is accelerated only inside the isolated lease-loss test; repository doubles and the real in-process Node stream prove core control flow, not PostgreSQL fencing or SeaweedFS cancellation. No application source, Git index, commits or runtime services were changed by the reviewer. The tracked TypeScript build-cache change was already present before these review checks and was preserved.
 
 Next bounded task: make the local PostgreSQL/SeaweedFS/API environment available and run the completion integration/browser acceptance gate. Record actual object digest, job/reservation counts and idle execution slot before accepting completion or moving to Recovery.
+
+### Later PostgreSQL and storage integration recheck
+
+On 2026-12-07, the API suite passed 24/24 after the upload service was composed once at bootstrap. This suite includes source size/SHA-256 verification, repeated/concurrent completion, job/reservation finalization, missing parts, lost storage response and finalize failure against the configured PostgreSQL and SeaweedFS services. It updates the service-integration evidence; it does not close Chrome completion acceptance. The browser suite was not rerun because the API origin had no listener. See the [readability-refactor report](readability-refactor.md) for all checks and the remaining browser failures/limits.

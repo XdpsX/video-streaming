@@ -127,8 +127,3 @@ export interface UploadStoragePort {
 export interface StorageCapacity {
   availableBytes(): Promise<number>;
 }
-
-export interface UploadDependencies {
-  repository: UploadRepository;
-  storage: UploadStoragePort;
-}

@@ -2,6 +2,7 @@ import { statfs } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
+import { createUploadService } from '@video-streaming/core';
 import { createDatabase, createUploadRepository } from '@video-streaming/db';
 import { createStorage } from '@video-streaming/storage';
 
@@ -9,10 +10,9 @@ const port = Number(process.env.API_PORT ?? 3000);
 const database = createDatabase();
 const storage = createStorage();
 const repository = createUploadRepository(database);
-const app = createApp({
-  database,
-  uploads: { repository, storage },
-  completion: { repository, storage },
+const uploads = createUploadService({
+  repository,
+  storage,
   capacity: {
     async availableBytes() {
       const volumePath = process.env.S3_STORAGE_VOLUME_PATH ?? '/storage-data';
@@ -20,6 +20,10 @@ const app = createApp({
       return Number(stats.bavail) * Number(stats.bsize);
     },
   },
+});
+const app = createApp({
+  database,
+  uploads,
   webDirectory: process.env.WEB_DIST_DIR
     ? resolve(process.env.WEB_DIST_DIR)
     : fileURLToPath(new URL('../../../apps/web/dist', import.meta.url)),

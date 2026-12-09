@@ -1,19 +1,8 @@
 import { Router, type RequestHandler } from 'express';
-import type { CreateUploadSessionInput, StorageCapacity, UploadCompletionDependencies, UploadSessionDetails } from '@video-streaming/core';
-import {
-  completeUpload,
-  createPartUrls,
-  createUploadSession,
-  getUploadParts,
-  getUploadSession,
-  heartbeat,
-  getVideoStatus,
-  reportPartReceipt,
-  type UploadDependencies,
-} from '@video-streaming/core';
+import type { CreateUploadSessionInput, UploadService, UploadSessionDetails } from '@video-streaming/core';
 import { problem } from '../middleware/problems.js';
 
-export type UploadRouteDependencies = UploadDependencies & { capacity: StorageCapacity; completion?: UploadCompletionDependencies };
+export type UploadRouteDependencies = UploadService;
 
 function presentUploadSession(session: UploadSessionDetails) {
   return {
@@ -61,14 +50,13 @@ function sessionId(request: Parameters<RequestHandler>[0]): string {
   return id;
 }
 
-export function createUploadRouter(dependencies: UploadRouteDependencies): Router {
+export function createUploadRouter(uploads: UploadRouteDependencies): Router {
   const router = Router();
-  const { capacity, completion, ...serviceDependencies } = dependencies;
 
   router.post('/upload-sessions', async (request, response, next) => {
     try {
       const input = parseCreateInput(request.body, request.get('Idempotency-Key'));
-      const result = await createUploadSession({ ...serviceDependencies, capacity, input });
+      const result = await uploads.createSession(input);
       response.status(result.replayed ? 200 : 201).json(presentUploadSession(result));
     } catch (error) {
       next(error);
@@ -77,7 +65,7 @@ export function createUploadRouter(dependencies: UploadRouteDependencies): Route
 
   router.get('/upload-sessions/:sessionId', async (request, response, next) => {
     try {
-      response.status(200).json(presentUploadSession(await getUploadSession({ ...serviceDependencies, sessionId: sessionId(request) })));
+      response.status(200).json(presentUploadSession(await uploads.getSession(sessionId(request))));
     } catch (error) { next(error); }
   });
 
@@ -87,18 +75,14 @@ export function createUploadRouter(dependencies: UploadRouteDependencies): Route
       if (Object.keys(body).some((key) => key !== 'part_numbers') || !Array.isArray(body.part_numbers)) {
         throw problem(400, 'INVALID_REQUEST', 'part_numbers must be an array.');
       }
-      const result = await createPartUrls({
-        ...serviceDependencies,
-        sessionId: sessionId(request),
-        partNumbers: body.part_numbers as number[],
-      });
+      const result = await uploads.createPartUrls(sessionId(request), body.part_numbers as number[]);
       response.status(200).json(result);
     } catch (error) { next(error); }
   });
 
   router.get('/upload-sessions/:sessionId/parts', async (request, response, next) => {
     try {
-      response.status(200).json(await getUploadParts({ ...serviceDependencies, sessionId: sessionId(request) }));
+      response.status(200).json(await uploads.getParts(sessionId(request)));
     } catch (error) { next(error); }
   });
 
@@ -108,39 +92,31 @@ export function createUploadRouter(dependencies: UploadRouteDependencies): Route
       const body = objectBody(request.body);
       if (Object.keys(body).some((key) => !['etag', 'size'].includes(key))) throw problem(400, 'INVALID_REQUEST', 'Unknown receipt field.');
       if (typeof body.etag !== 'string' || !Number.isSafeInteger(body.size)) throw problem(400, 'INVALID_REQUEST', 'Receipt must include an ETag and byte size.');
-      const result = await reportPartReceipt({
-        ...serviceDependencies,
-        sessionId: sessionId(request),
-        partNumber: number,
-        etag: body.etag,
-        size: Number(body.size),
-      });
+      const result = await uploads.reportPartReceipt(sessionId(request), number, body.etag, Number(body.size));
       response.status(200).json(result);
     } catch (error) { next(error); }
   });
 
   router.post('/upload-sessions/:sessionId/heartbeat', async (request, response, next) => {
     try {
-      response.status(200).json(await heartbeat({ ...serviceDependencies, sessionId: sessionId(request) }));
+      response.status(200).json(await uploads.heartbeat(sessionId(request)));
     } catch (error) { next(error); }
   });
 
   router.post('/upload-sessions/:sessionId/complete', async (request, response, next) => {
     try {
-      if (!completion) throw problem(503, 'STORAGE_UNAVAILABLE', 'Upload completion is not configured.', true);
-      const result = await completeUpload(completion, sessionId(request));
+      const result = await uploads.complete(sessionId(request));
       response.status(result.state === 'COMPLETED' ? 200 : 202).json(presentUploadSession(result));
     } catch (error) { next(error); }
   });
 
   router.get('/videos/:videoId', async (request, response, next) => {
     try {
-      if (!completion) throw problem(503, 'STORAGE_UNAVAILABLE', 'Video status is not configured.', true);
       const id = request.params.videoId;
       if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
         throw problem(400, 'INVALID_REQUEST', 'Video ID must be a UUID.');
       }
-      const status = await getVideoStatus(completion, id);
+      const status = await uploads.getVideoStatus(id);
       response.status(200).json({
         video_id: status.videoId,
         state: status.state,

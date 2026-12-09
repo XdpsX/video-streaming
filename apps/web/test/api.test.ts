@@ -4,7 +4,6 @@ import {
   UploadApiError,
   UploadNetworkError,
   UploadProtocolError,
-  putPart,
   uploadApi,
   type UploadSession,
 } from '../src/upload/api.js';
@@ -172,7 +171,7 @@ test('uses the HTTP status when an error response body is malformed', async () =
   }
 });
 
-test('reconciles a lost receipt response before considering another storage PUT', async () => {
+test('reconciles a lost receipt response before considering another storage PUT', async (t) => {
   const session: UploadSession = {
     video_id: 'video-1',
     session_id: 'session-1',
@@ -186,8 +185,7 @@ test('reconciles a lost receipt response before considering another storage PUT'
   const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4' });
   const events: string[] = [];
   let partReads = 0;
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (input, init) => {
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
     if (url.endsWith('/parts') && method === 'GET') {
@@ -222,24 +220,14 @@ test('reconciles a lost receipt response before considering another storage PUT'
       return responseWithBodyError(new TypeError('Receipt response stream interrupted.'));
     }
     throw new Error(`Unexpected request: ${method} ${url}`);
-  };
+  });
 
-  try {
-    await transferParts(
-      { api: uploadApi, putPart },
-      file,
-      session,
-      new AbortController().signal,
-      () => undefined,
-    );
-    assert.deepEqual(events, [
-      'get-parts',
-      'get-part-urls',
-      'storage-put',
-      'receipt-body-lost',
-      'get-parts',
-    ]);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+  await transferParts(file, session, new AbortController().signal, () => undefined);
+  assert.deepEqual(events, [
+    'get-parts',
+    'get-part-urls',
+    'storage-put',
+    'receipt-body-lost',
+    'get-parts',
+  ]);
 });

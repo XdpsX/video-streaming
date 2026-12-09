@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { afterEach, test } from 'node:test';
-import type { UploadCompletionDependencies } from '@video-streaming/core';
+import { createUploadService } from '@video-streaming/core';
 import { createApp } from '../src/app.js';
 
 let server: Server | undefined;
@@ -43,14 +43,15 @@ async function startCompletionApp(beginCompletion?: () => Promise<void>) {
     async getVideoStatus() {
       return { videoId: session.videoId, state: 'UPLOADING', attemptCount: 0, maxAttempts: 3, canPlay: false, error: null };
     },
-  } as unknown as UploadCompletionDependencies['repository'];
-  const storage = { bucket: 'test-bucket' } as UploadCompletionDependencies['storage'];
+  };
+  const storage = { bucket: 'test-bucket' };
   const database = { async raw() { return { rows: [{ '?column?': 1 }] }; } };
   const app = createApp({
     database: database as never,
-    uploads: { repository: repository as never, storage: storage as never },
-    completion: { repository, storage },
-    capacity: { async availableBytes() { return 20 * 1024 ** 3; } },
+    uploads: createUploadService({
+      repository: repository as never, storage: storage as never,
+      capacity: { async availableBytes() { return 20 * 1024 ** 3; } },
+    }),
   });
   server = createServer(app);
   server.listen(0, '127.0.0.1');
