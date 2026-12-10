@@ -90,8 +90,8 @@ Reconciliation is a lightweight periodic application/worker task, not automatica
 ## 6. Remaining design and verification work
 
 - Current [technology baseline](../04-decisions/technology-selection.md): Node.js/TypeScript API/worker, Express API, PostgreSQL metadata/jobs; no second DBMS/microservices required by current needs.
-- The claim and migration-rollback fixes passed independent review. Initial upload and reload/resume have real browser evidence; both resume review corrections await independent re-review before completion work.
-- Recorded browser checks verified storage multipart, CORS/ETag, signature/expiry rejection, restart persistence and resume after reload. The resume test injects an expired-URL response at the browser boundary; it does not prove SeaweedFS expiry handling for that flow. Completion, resource measurements and media behavior remain unverified.
+- The claim, migration-rollback and resume corrections passed independent review. Initial upload, reload/resume and completion have real local browser/integration evidence; see [completion acceptance](../05-implementation/experiments/upload-completion.md#chrome-completion-acceptance-and-test-isolation). Automatic recovery/expiration is next in the existing worker.
+- Recorded browser checks verified storage multipart, CORS/ETag, signature/expiry rejection, restart persistence, resume after reload and completion to one queued job. The resume test injects an expired-URL response at the browser boundary; it does not prove SeaweedFS expiry handling for that flow. Resource measurements and media behavior remain unverified.
 - Implement and verify the selected publication-checked API streaming route for published output. A directly readable bucket/prefix requires separate staging protection; hiding a URL alone is insufficient.
 - Complete the OpenAPI contract before implementing each route; test the initial media/worker timing defaults and disk admission limits against real fixtures/resources.
 - Measure baseline before adopting numerical acceptance thresholds; performance is not demonstrated yet.

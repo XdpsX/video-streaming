@@ -1,45 +1,38 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, unlink, rmdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test, expect, type Page } from '@playwright/test';
-import { createDatabase, type Database } from '@video-streaming/db';
-import { createStorage, type UploadStorage } from '@video-streaming/storage';
 
 const apiOrigin = process.env.UPLOAD_TEST_API_ORIGIN ?? 'http://127.0.0.1:3000';
 const storageOrigin = new URL(process.env.S3_BROWSER_ENDPOINT ?? 'http://127.0.0.1:8334').origin;
-let database: Database;
-let storage: UploadStorage;
-const ownedSessionIds = new Set<string>();
+let fixtureDirectory: string;
 
 test.beforeAll(async () => {
   const ready = await fetch(`${apiOrigin}/health/ready`).catch(() => null);
   assert.equal(ready?.status, 200, `Start PostgreSQL and SeaweedFS plus the API before running the browser test at ${apiOrigin}.`);
-  database = createDatabase(process.env.DB_HOST_URL ?? process.env.DATABASE_URL);
-  storage = createStorage();
+  fixtureDirectory = await mkdtemp(join(tmpdir(), 'upload-browser-'));
+  await mkdir(join(fixtureDirectory, 'wrong'));
+  // Pass large files by path; repeated buffer transfers through Chrome stalled setFiles in this scenario.
+  await writeFile(join(fixtureDirectory, 'resume-fixture.mp4'), Buffer.alloc(50_500_000, 0x5a));
+  await writeFile(join(fixtureDirectory, 'wrong', 'resume-fixture.mp4'), Buffer.alloc(50_500_000, 0x6b));
 });
-
 test.afterAll(async () => {
-  for (const sessionId of ownedSessionIds) {
-    const session = await database('upload_sessions').where({ id: sessionId }).first();
-    if (session?.storage_upload_id) {
-      await storage.abortMultipart({ bucket: storage.bucket, key: session.source_key, uploadId: session.storage_upload_id }).catch(() => undefined);
-    }
-    await database('capacity_tokens').where({ holder_type: 'session', holder_id: sessionId }).update({ holder_type: null, holder_id: null, reserved_at: null });
-    await database('idempotency_records').where({ session_id: sessionId }).delete();
-    await database('upload_parts').where({ session_id: sessionId }).delete();
-    await database('upload_sessions').where({ id: sessionId }).delete();
-    if (session?.video_id) await database('videos').where({ id: session.video_id }).delete();
-  }
-  if (storage) storage.destroy();
-  if (database) await database.destroy();
+  if (!fixtureDirectory) return;
+  await unlink(join(fixtureDirectory, 'resume-fixture.mp4'));
+  await unlink(join(fixtureDirectory, 'wrong', 'resume-fixture.mp4'));
+  await rmdir(join(fixtureDirectory, 'wrong'));
+  await rmdir(fixtureDirectory);
 });
 
-async function chooseFile(page: Page, buffer: Buffer): Promise<void> {
+async function chooseFile(page: Page, file: Buffer | string): Promise<void> {
   const chooser = page.waitForEvent('filechooser');
   await page.getByLabel('Video file').click();
-  await (await chooser).setFiles({ name: 'resume-fixture.mp4', mimeType: 'video/mp4', buffer });
+  await (await chooser).setFiles(typeof file === 'string' ? file : { name: 'resume-fixture.mp4', mimeType: 'video/mp4', buffer: file });
 }
 
 test('Chrome resumes only missing parts after reload and rejects a different same-size file', async ({ page }) => {
-  const fixture = Buffer.alloc(50_500_000, 0x5a);
+  const fixture = join(fixtureDirectory, 'resume-fixture.mp4');
   const storagePuts: Array<{ partNumber: number; url: string }> = [];
   page.on('request', (request) => {
     const url = new URL(request.url());
@@ -90,8 +83,8 @@ test('Chrome resumes only missing parts after reload and rejects a different sam
   const createResponse = page.waitForResponse((response) => response.url().endsWith('/api/v1/upload-sessions') && response.request().method() === 'POST');
   const firstReceipt = page.waitForResponse((response) => /\/api\/v1\/upload-sessions\/[^/]+\/parts\/1$/.test(response.url()) && response.request().method() === 'PUT' && response.status() === 200);
   await page.getByRole('button', { name: 'Start upload' }).click();
-  const created = await (await createResponse).json() as { session_id: string };
-  ownedSessionIds.add(created.session_id);
+  const createdResponse = await createResponse;
+  assert.equal(createdResponse.status(), 201, `Session creation failed: ${await createdResponse.text()}`);
   await expect.poll(() => storagePuts.filter((put) => put.partNumber === 1).length).toBeGreaterThanOrEqual(2);
   assert.equal(interceptedExpiredUrl, true, 'the test injects an expired signed URL and observes the controller retry');
   await firstReceipt;
@@ -113,7 +106,7 @@ test('Chrome resumes only missing parts after reload and rejects a different sam
   assert.ok(resumedParts.includes(4), 'resume must upload part 4 that was interrupted before reaching storage');
 
   const putsBeforeWrongFile = storagePuts.length;
-  await chooseFile(page, Buffer.alloc(50_500_000, 0x6b));
+  await chooseFile(page, join(fixtureDirectory, 'wrong', 'resume-fixture.mp4'));
   await page.getByRole('button', { name: 'Resume saved upload' }).click();
   await expect(page.getByRole('alert')).toContainText('does not match the saved upload identity');
   assert.equal(storagePuts.length, putsBeforeWrongFile, 'identity mismatch must be rejected before another storage PUT');
@@ -133,7 +126,6 @@ test('Chrome restores the saved title and idempotency key after the create respo
         assert.equal(response.status(), 201, 'the API must create the session before its response is dropped');
         const body = await response.json() as { session_id: string };
         createdSessionId = body.session_id;
-        ownedSessionIds.add(createdSessionId);
         await route.abort('failed');
         return;
       }

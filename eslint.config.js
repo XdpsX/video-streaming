@@ -16,7 +16,6 @@ export default tseslint.config(
             'apps/web/test/*.ts',
             'apps/web/vite.config.ts',
             'playwright.upload.config.ts',
-            'tests/e2e/*.ts',
             'packages/core/test/*.ts',
             'packages/db/test/*.ts',
             'packages/storage/test/*.ts',

@@ -89,9 +89,9 @@ Thao tác giữ/chuyển/giải phóng chỗ phải được bảo vệ bằng t
 
 ## 6. Lựa chọn còn mở và bước tiếp theo
 
-- Sửa claim và rollback migration đã qua review độc lập. Upload ban đầu và resume sau reload có bằng chứng browser thật; hai sửa đổi theo review resume cần được review độc lập lại trước khi làm completion.
+- Sửa claim, rollback migration và các lỗi resume đã qua review độc lập. Upload ban đầu, resume sau reload và completion có bằng chứng browser/integration thật tại máy local; xem [nghiệm thu completion](../05-implementation/experiments/upload-completion.md#chrome-completion-acceptance-and-test-isolation). Bước tiếp theo là tự động khôi phục/hết hạn upload trong worker hiện có.
 - Baseline hiện tại ở [lựa chọn công nghệ](../04-decisions/technology-selection.vi.md): backend/worker Node.js/TypeScript, Express cho API, PostgreSQL metadata/job; chưa cần DBMS thứ hai hoặc microservices theo yêu cầu hiện tại.
-- Các kiểm tra browser đã ghi nhận multipart storage, CORS/ETag, từ chối chữ ký/hết hạn, dữ liệu còn sau restart và resume sau reload. Test resume chèn phản hồi URL hết hạn tại biên browser; chưa chứng minh SeaweedFS tự từ chối URL hết hạn trong luồng này. Completion, đo tài nguyên và media behavior chưa được thử.
+- Các kiểm tra browser đã ghi nhận multipart storage, CORS/ETag, từ chối chữ ký/hết hạn, dữ liệu còn sau restart, resume sau reload và completion tạo đúng một job chờ. Test resume chèn phản hồi URL hết hạn tại biên browser; chưa chứng minh SeaweedFS tự từ chối URL hết hạn trong luồng này. Đo tài nguyên và xử lý media chưa được kiểm chứng.
 - Triển khai và kiểm chứng đường API streaming đã chọn cho output được công bố. Nếu bucket/prefix cho đọc trực tiếp thì cần cơ chế riêng để bảo vệ staging; chỉ giấu URL không đủ.
 - Hoàn tất OpenAPI trước khi triển khai từng route; thử các mặc định timing worker/media và giới hạn disk admission bằng fixture/tài nguyên thực.
 - Chốt số đo baseline rồi ngưỡng nghiệm thu; không tuyên bố thiết kế này đã đạt hiệu năng.

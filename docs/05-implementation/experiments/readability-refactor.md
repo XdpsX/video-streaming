@@ -107,6 +107,8 @@ Browser end-to-end checks were not run. The completion hash timeout and lost-cre
 
 ### Deferred browser investigations
 
+**Status update, 2026-12-09:** these notes describe the historical deferral. Fresh Chrome completion, resume and lost-create-response scenarios now pass in two consecutive isolated runs. The current capacity failure was reproduced as `CAPACITY_FULL`; a separate file-selection harness stall was corrected with path-based large fixtures. The historical hashing timeout was not reproduced and has no confirmed retrospective cause. See [current browser evidence and limits](upload-completion.md#chrome-completion-acceptance-and-test-isolation), which supersedes the pending acceptance statements below.
+
 The user has asked to keep these investigations recorded while the current discussion focuses on code readability. These are historical browser-test failures, not two application bugs with confirmed root causes. The reviewer has not reproduced them after the refactor.
 
 - Completion test: after three parts were verified, the UI remained at “Rechecking SHA-256 before completion…” until the 120-second assertion timed out. Reproduce with the actual API/storage and determine whether hashing, the browser harness or runtime conditions caused the stall.

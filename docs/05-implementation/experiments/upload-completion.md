@@ -172,3 +172,58 @@ Next bounded task: make the local PostgreSQL/SeaweedFS/API environment available
 ### Later PostgreSQL and storage integration recheck
 
 On 2026-12-07, the API suite passed 24/24 after the upload service was composed once at bootstrap. This suite includes source size/SHA-256 verification, repeated/concurrent completion, job/reservation finalization, missing parts, lost storage response and finalize failure against the configured PostgreSQL and SeaweedFS services. It updates the service-integration evidence; it does not close Chrome completion acceptance. The browser suite was not rerun because the API origin had no listener. See the [readability-refactor report](readability-refactor.md) for all checks and the remaining browser failures/limits.
+
+## Chrome completion acceptance and test isolation
+
+Recorded 2026-12-09. This section supersedes the earlier pending browser status, while preserving the failed runs above.
+
+### Environment and reproduction
+
+- Windows, Node.js 24.22.1, Playwright 1.65.0, installed Google Chrome 158.0.8127.108, PostgreSQL 18.6 and SeaweedFS 4.55.
+- Started the existing local Compose services with `docker compose --env-file .env up --build -d`. The image build passed. `docker compose --env-file .env exec api npm run migrate:latest --workspace packages/db` reported that the schema was already current. API readiness returned `ready`.
+- Run `npm run test:upload-browser`. It now starts Vite on loopback port 5173 and an isolated instance of the actual API on loopback port 3001. The API uses a UUID PostgreSQL schema created/migrated by the existing integration helper and real configured SeaweedFS. Its capacity probe returns a known 20 GiB; this browser suite does not measure physical storage headroom.
+- Keep port 5173 free: the suite refuses to reuse an unrelated Vite server. The normal development proxy still targets port 3000; the test command supplies its isolated target.
+
+### Failures investigated before the final result
+
+1. The first run against the development API passed completion and lifecycle checks but failed both resume cases. All five waiting reservations were occupied: four preexisting upload sessions and the completion fixture just created by the suite. A valid create request independently returned HTTP 503 with safe Problem code `CAPACITY_FULL`. The resume harness also attempted cleanup using an undefined session ID after parsing that error as a successful creation response. This reproduces the current admission/setup failure; it does not prove that every historical 503 had the same cause.
+2. The completion scenario previously had no cleanup. Tests now share a disposable database schema and API; teardown reads only sessions in that schema, aborts their unfinished multipart uploads, deletes their source objects and drops that schema. Completed multipart uploads are not aborted. An initial teardown attempt failed before this distinction was corrected, so its run had four successful assertions but a nonzero overall exit. One completed fixture object of 33,554,433 bytes may remain from that failed teardown; its schema had already been removed, and no unrelated objects were deleted to guess its identity.
+3. A subsequent run passed completion and lost-create-response but timed out inside `fileChooser.setFiles` when selecting the 50,500,000-byte resume fixture after reload, before Resume was clicked. Large matching and mismatching files now use temporary disk paths with the same filename and size, rather than repeatedly transferring buffers through browser automation. The temporary files are removed after the tests. This addresses the reproduced harness stall; the historical completion hashing timeout was not reproduced or assigned a confirmed root cause.
+
+### Final verification
+
+| Command | Actual result |
+|---|---|
+| `npm run test:upload-browser` | PASS, 4/4, exit 0, 21.8 s including successful teardown |
+| `npm run test:upload-browser` repeated | PASS, 4/4, exit 0, 21.7 s including successful teardown |
+| `npm run test --workspace apps/api` | PASS, 24/24, real PostgreSQL/SeaweedFS integration |
+| `npm run typecheck` | PASS, including the browser tests and setup |
+| `npm run lint` | PASS |
+| `git diff --check` | PASS; line-ending normalization warnings only |
+| Updated Markdown local link targets | PASS, no missing targets |
+
+The three-part browser fixture contains 33,554,433 bytes of `0x5a`. After the UI observes completion, the test repeats the completion request and verifies persisted `COMPLETED`, exactly one `QUEUED` job with attempt count zero, one job reservation, no reservation owned by the session and an idle execution slot. It downloads the actual source as a stream and checks its size and SHA-256 against the fixture: `257af1536d2610f6ea686912d54de909d05a89a965ae80a4503c309bfe9407e7`.
+
+The other browser cases verify worker cancellation on pause/unmount, resume after reload without retransmitting stored parts, rejection of different same-size content before storage PUT, and recovery of the original title/session/idempotency key after the create response is dropped. Expired-URL and lost-response faults are injected at the browser boundary; the expiry injection does not independently prove SeaweedFS URL expiry.
+
+Final read-only inspection found no remaining `video_streaming_test_` schemas. The exact completion fixture created by the initial development-API run was identified by session ID, video ID, size and digest, then its object/job/reservation/session metadata were removed. The four preexisting public upload sessions remain untouched, with four session reservations and one free waiting reservation. Services remain running; no volumes were deleted.
+
+### Review and limits
+
+Review traced the Vite proxy to the isolated API, checked that schema selection cannot fall back to public tables, and checked storage cleanup against the sessions owned by that schema. The browser assertion uses the schema exported by setup, verifies its test prefix, and closes its own database/storage clients. No production upload orchestration, SQL transactions, lease ownership or retry rules changed.
+
+Completion is accepted within this local browser/integration scope. The old hashing timeout has fresh passing coverage but no retrospective root-cause claim. No new full resource measurement, production startup disk-probe verification, process-death takeover, automatic expiration, transcoding or playback is established here. The next bounded feature is upload recovery/expiration in the existing worker process; stop before media job execution.
+
+### E2E setup cleanup failure-path hardening
+
+On 2026-12-09, review confirmed three setup/teardown gaps: storage cleanup failures could lose their schema metadata, storage configuration could fail after schema creation but before the protected `try`, and failed migration could be hidden by querying `upload_sessions` during cleanup.
+
+- Storage is now configured and any prior cleanup ledger retried before creating a disposable schema. Teardown writes unresolved bucket/key/upload-ID operations atomically to `.tmp/upload-storage-cleanup-<project-hash>.json` before dropping that schema. A later browser run retries those exact operations. If rows cannot be read or the ledger cannot be written, the database connection closes while the schema is preserved for manual recovery.
+- Setup cleanup queries upload tables only after the API has started. Migration failure therefore skips table queries, and setup errors remain in the final `AggregateError` alongside cleanup errors.
+- `node --import tsx --test tests/e2e/storage-cleanup.test.ts`: PASS, 2/2 using simulated storage errors and a temporary manifest. This checks retry identity and error preservation, not real storage failure behavior. The regression is now exposed as `npm run test:upload-cleanup` and runs first when invoking the standard `npm run test:upload-browser` command.
+- `npm run typecheck` and `npm run lint`: PASS.
+- The first elevated `npm run test:upload-browser` reached Chrome: 3/4 tests passed; completion timed out after 180 seconds while Playwright supplied the in-memory 33,554,433-byte fixture, before the API create request. The completion fixture now uses a temporary disk path, following the existing resume fixture approach.
+- A follow-up `npm run test:upload-browser` could not start setup because PostgreSQL refused `127.0.0.1:5433`. Therefore the disk-path correction and the full post-fix browser suite remain unverified. The temporary cleanup-ledger directory was absent after the first run; a database query to independently confirm schema removal could not run after PostgreSQL became unavailable.
+- On 2026-12-10, the integrated `npm run test:upload-browser` ran the cleanup regressions first and passed 2/2. Playwright setup then stopped with `ECONNREFUSED 127.0.0.1:5433`, before Chrome tests started. The same command first failed under the restricted shell with `spawn EPERM`; the elevated run reached the PostgreSQL connection check. The browser suite after the fixture correction remains unverified.
+
+The prior two consecutive 4/4 browser runs remain historical evidence. The latest attempts do not replace them or claim a new passing run. No unrelated schema, storage object or volume was intentionally touched.

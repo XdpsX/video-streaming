@@ -27,4 +27,4 @@ Database transaction chỉ bảo vệ trạng thái database. Lời gọi storag
 
 ## Giới hạn hiện tại
 
-Core và API suite bao phủ upload/completion, gồm integration với PostgreSQL và storage đã cấu hình. Browser end-to-end có hai lỗi nền đã ghi nhận và chưa được chạy lại sau refactor readability vì API không lắng nghe. Worker processing, recovery tự động và playback chưa nằm trong luồng đã triển khai. Xem [tiến độ](progress.md) và [bằng chứng readability refactor](experiments/readability-refactor.md).
+Core và API suite bao phủ upload/completion, gồm integration với PostgreSQL và storage đã cấu hình. Hai lượt Chrome cô lập trước đó đã qua upload/resume/completion, gồm kiểm tra identity source thực tế và job/reservation. Lượt chạy sau khi gia cố cleanup bị kẹt khi Playwright chọn fixture completion trong bộ nhớ, trước khi gọi API; fixture đã chuyển sang file tạm nhưng lần chạy tiếp theo không kết nối được PostgreSQL. Xem [bằng chứng completion](experiments/upload-completion.md#e2e-setup-cleanup-failure-path-hardening) và [tiến độ](progress.md). Worker processing, recovery tự động và playback chưa nằm trong luồng đã triển khai.

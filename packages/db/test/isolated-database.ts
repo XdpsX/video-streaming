@@ -4,7 +4,8 @@ import { createDatabase, type Database } from '../src/index.js';
 
 export interface IsolatedDatabase {
   database: Database;
-  dispose(): Promise<void>;
+  schemaName: string;
+  dispose(options?: { preserveSchema?: boolean }): Promise<void>;
 }
 
 export async function createIsolatedDatabase(): Promise<IsolatedDatabase> {
@@ -36,7 +37,8 @@ export async function createIsolatedDatabase(): Promise<IsolatedDatabase> {
     let disposed = false;
     return {
       database,
-      async dispose() {
+      schemaName,
+      async dispose({ preserveSchema = false } = {}) {
         if (disposed) return;
         disposed = true;
         let cleanupError: unknown;
@@ -45,10 +47,12 @@ export async function createIsolatedDatabase(): Promise<IsolatedDatabase> {
         } catch (error) {
           cleanupError = error;
         }
-        try {
-          await admin.raw('DROP SCHEMA IF EXISTS ?? CASCADE', [schemaName]);
-        } catch (error) {
-          cleanupError ??= error;
+        if (!preserveSchema) {
+          try {
+            await admin.raw('DROP SCHEMA IF EXISTS ?? CASCADE', [schemaName]);
+          } catch (error) {
+            cleanupError ??= error;
+          }
         }
         try {
           await admin.destroy();
