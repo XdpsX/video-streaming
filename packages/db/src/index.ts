@@ -34,6 +34,7 @@ export {
   type UploadCompletionClaim,
 } from './upload-completion.js';
 export { createUploadRepository } from './upload-repository.js';
+export { listUploadRecoveryCandidates } from './upload-recovery.js';
 
 export type Database = Knex;
 

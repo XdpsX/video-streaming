@@ -1,6 +1,6 @@
 # System diagrams / Sơ đồ hệ thống
 
-**Status / Trạng thái:** PostgreSQL claim/migration-rollback corrections and the initial upload/resume slices passed their recorded local checks and review gates. Completion code now persists ownership, verifies the assembled source and atomically queues one job; real PostgreSQL, SeaweedFS and Chrome acceptance remains pending. Automatic recovery, worker processing and playback remain later work. See [database correction evidence](../05-implementation/experiments/database-admission-corrections.md), [storage evidence](../05-implementation/experiments/local-runtime-and-storage.md), [initial upload evidence](../05-implementation/experiments/upload-initial-upload.md), [resume evidence](../05-implementation/experiments/upload-resume.md) and [completion evidence](../05-implementation/experiments/upload-completion.md). One shared Mermaid source for EN/VI docs. Use a Markdown viewer with Mermaid support. Labels use English to keep diagrams compact; explanations below are Vietnamese with English terms.
+**Status / Trạng thái:** PostgreSQL claim/migration-rollback corrections and the initial upload/resume slices passed their recorded local checks and review gates. Completion code persists ownership, verifies the assembled source and atomically queues one job. The worker now has bounded `CREATING`/`COMPLETING` recovery code with passing unit tests, but PostgreSQL/SeaweedFS and process-restart acceptance are pending. Expiration is withheld until storage revocation is proven. Job processing and playback remain later work. See [database correction evidence](../05-implementation/experiments/database-admission-corrections.md), [recovery evidence](../05-implementation/experiments/upload-recovery.md), [storage evidence](../05-implementation/experiments/local-runtime-and-storage.md), [initial upload evidence](../05-implementation/experiments/upload-initial-upload.md), [resume evidence](../05-implementation/experiments/upload-resume.md) and [completion evidence](../05-implementation/experiments/upload-completion.md). One shared Mermaid source for EN/VI docs. Use a Markdown viewer with Mermaid support. Labels use English to keep diagrams compact; explanations below are Vietnamese with English terms.
 
 [Design](system-design.md) · [Thiết kế](system-design.vi.md) · [Data/state model](data-and-states.md) · [API](api-contract.md) · [Current implementation handoff](../05-implementation/implementation-handoff.md).
 
@@ -22,9 +22,9 @@ flowchart LR
         scratch["Attempt scratch space"]
         api -->|"Transactions and status"| db
         api -->|"Multipart control and published-media reads"| storage
-        worker -->|"Claim, heartbeat, publication"| db
-        worker -->|"Read source, write isolated output"| storage
-        worker -->|"Spawn, monitor, terminate"| encoder
+        worker -->|"Scan and claim upload recovery"| db
+        worker -->|"Reconcile multipart and source"| storage
+        worker -.->|"Future media execution"| encoder
         encoder --> scratch
         db --- dbVolume
         storage --- mediaVolume
@@ -270,7 +270,7 @@ erDiagram
 
 ## 8. Code responsibilities and dependency direction
 
-**Implemented upload boundary / Ranh giới upload đã triển khai:** core owns upload contracts and admission/replay/headroom policy; API bootstrap calls `createUploadService` once with repository, storage and capacity adapters, and routes call named service operations. Completion is composed inside that feature service. The DB adapter implements atomic persistence operations. The API maps domain errors to HTTP, and readiness remains a direct infrastructure probe. Worker job processing and automatic recovery are not implemented. Dotted arrows show contract conformance, not callbacks or new network hops. See [conventions EN](code-organization.md), [VI](code-organization.vi.md).
+**Implemented upload boundary / Ranh giới upload đã triển khai:** core owns upload contracts and admission/replay/headroom policy; API bootstrap calls `createUploadService` once with repository, storage and capacity adapters, and routes call named service operations. Completion is composed inside that feature service. The DB adapter implements atomic persistence operations. The API maps domain errors to HTTP, and readiness remains a direct infrastructure probe. Worker recovery reuses the same initialization/completion operations; real-service and process-restart acceptance is pending. Expiration and media jobs are not implemented. Dotted arrows show contract conformance, not callbacks or new network hops. See [recovery evidence](../05-implementation/experiments/upload-recovery.md), [conventions EN](code-organization.md), [VI](code-organization.vi.md).
 
 ```mermaid
 flowchart TD
@@ -290,7 +290,7 @@ flowchart TD
     controller --> browserAdapters["Validated HTTP, hash and draft adapters"]
 ```
 
-The browser component/hook/operation/transfer split and upload application/adapter boundary are implemented. Adapters supplied to `createUploadService` execute database/storage operations through their ports. Core and API completion suites pass against the configured local services; post-refactor browser end-to-end checks remain unverified because the API runtime was unavailable. Automatic recovery and worker job processing remain outside the implemented scope. Browser hashing remains a Web Worker, distinct from the backend worker process.
+The browser component/hook/operation/transfer split and upload application/adapter boundary are implemented. Adapters supplied to `createUploadService` execute database/storage operations through their ports. Recovery unit tests pass; PostgreSQL candidate/ownership behavior, SeaweedFS reconciliation and process restart remain unverified because the local services are unavailable. Expiration and worker media jobs remain outside the implemented scope. Browser hashing remains a Web Worker, distinct from the backend worker process.
 
 ## Maintenance / Cập nhật
 

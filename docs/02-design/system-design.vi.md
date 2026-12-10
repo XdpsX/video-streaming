@@ -14,7 +14,7 @@ Xem [diagram kiến trúc và các luồng dùng chung](diagrams.md). Theo thi�
 | Backend API | Điều phối HTTP, kiểm tra, trạng thái và đọc media đã công bố | Node.js + TypeScript + Express có completion và route đọc trạng thái video tối thiểu; chưa có media delivery |
 | Kho dữ liệu bền vững | Thông tin video/session/job | PostgreSQL 18.6 và Knex admission, completion ownership, queue admission nguyên tử và receipt đã có; chưa chạy job |
 | Object storage | Byte nguồn/output | Adapter S3 cho SeaweedFS 4.55 hỗ trợ multipart, xác minh/list part, ký URL và stream nguồn; upload browser ban đầu đã qua kiểm tra CORS/ETag và receipt |
-| Worker | Công việc chạy lâu | Process Node.js/TypeScript riêng mới là scaffold; chưa có claim job, FFmpeg/ffprobe hoặc phục hồi |
+| Worker | Công việc chạy lâu | Process Node.js/TypeScript riêng phục hồi các phiên `CREATING`/`COMPLETING` đủ điều kiện theo batch tuần tự, hữu hạn; chưa có hết hạn upload, claim job, FFmpeg/ffprobe hoặc kiểm chứng bằng dịch vụ thật |
 | Điểm phục vụ media | Playlist/segment | Route API kiểm tra publication là thiết kế dự kiến; chưa triển khai/kiểm chứng |
 
 Đây là trách nhiệm logic, không phải yêu cầu thêm service. API và worker là hai process/entrypoint trong cùng repository; có thể dùng chung module và image nhưng chạy lệnh khác nhau. Chúng vẫn dùng chung CPU/RAM máy. Tách process giúp thử restart/recovery và ranh giới trách nhiệm, nhưng cần ownership bền vững và quản lý process con. Không tách upload/video/job thành microservice.
@@ -89,7 +89,7 @@ Thao tác giữ/chuyển/giải phóng chỗ phải được bảo vệ bằng t
 
 ## 6. Lựa chọn còn mở và bước tiếp theo
 
-- Sửa claim, rollback migration và các lỗi resume đã qua review độc lập. Upload ban đầu, resume sau reload và completion có bằng chứng browser/integration thật tại máy local; xem [nghiệm thu completion](../05-implementation/experiments/upload-completion.md#chrome-completion-acceptance-and-test-isolation). Bước tiếp theo là tự động khôi phục/hết hạn upload trong worker hiện có.
+- Sửa claim, rollback migration và các lỗi resume đã qua review độc lập. Upload ban đầu, resume sau reload và completion có bằng chứng browser/integration thật tại máy local; xem [nghiệm thu completion](../05-implementation/experiments/upload-completion.md#chrome-completion-acceptance-and-test-isolation). Worker đã có code khôi phục `CREATING`/`COMPLETING`, nhưng cần nghiệm thu bằng PostgreSQL/storage thật và restart process. Chưa triển khai hết hạn vì chưa chứng minh storage thu hồi an toàn.
 - Baseline hiện tại ở [lựa chọn công nghệ](../04-decisions/technology-selection.vi.md): backend/worker Node.js/TypeScript, Express cho API, PostgreSQL metadata/job; chưa cần DBMS thứ hai hoặc microservices theo yêu cầu hiện tại.
 - Các kiểm tra browser đã ghi nhận multipart storage, CORS/ETag, từ chối chữ ký/hết hạn, dữ liệu còn sau restart, resume sau reload và completion tạo đúng một job chờ. Test resume chèn phản hồi URL hết hạn tại biên browser; chưa chứng minh SeaweedFS tự từ chối URL hết hạn trong luồng này. Đo tài nguyên và xử lý media chưa được kiểm chứng.
 - Triển khai và kiểm chứng đường API streaming đã chọn cho output được công bố. Nếu bucket/prefix cho đọc trực tiếp thì cần cơ chế riêng để bảo vệ staging; chỉ giấu URL không đủ.

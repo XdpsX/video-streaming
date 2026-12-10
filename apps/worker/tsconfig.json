@@ -12,5 +12,10 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
+  "references": [
+    { "path": "../../packages/core" },
+    { "path": "../../packages/db" },
+    { "path": "../../packages/storage" }
+  ],
   "include": ["src/**/*.ts"]
 }

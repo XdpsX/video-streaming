@@ -103,6 +103,15 @@ export interface UploadCompletionRepository extends UploadRepository {
   finalizeCompletion(sessionId: string, operationToken: string, source: VerifiedUploadSource): Promise<boolean>;
 }
 
+export interface UploadRecoveryCandidate {
+  sessionId: string;
+  state: 'CREATING' | 'COMPLETING';
+}
+
+export interface UploadRecoveryRepository extends UploadCompletionRepository {
+  listRecoveryCandidates(limit: number): Promise<UploadRecoveryCandidate[]>;
+}
+
 export interface UploadCompletionStoragePort extends UploadStoragePort {
   completeMultipart(input: { bucket: string; key: string; uploadId: string; parts: StoredPartReceipt[]; signal?: AbortSignal }): Promise<void>;
   headSource(input: { bucket: string; key: string; signal?: AbortSignal }): Promise<{ contentLength: number; metadata: Record<string, string> }>;
@@ -111,6 +120,11 @@ export interface UploadCompletionStoragePort extends UploadStoragePort {
 
 export interface UploadCompletionDependencies {
   repository: UploadCompletionRepository;
+  storage: UploadCompletionStoragePort;
+}
+
+export interface UploadRecoveryDependencies {
+  repository: UploadRecoveryRepository;
   storage: UploadCompletionStoragePort;
 }
 

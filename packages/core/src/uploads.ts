@@ -1,12 +1,12 @@
 import { UploadDomainError } from './uploads/errors.js';
 import { createUploadCompletionService } from './uploads/completion.js';
+import { initializeUploadSession } from './uploads/initialization.js';
 import type {
   CreateUploadSessionInput,
   UploadCompletionDependencies,
   UploadSessionRecord,
   StorageCapacity,
   UploadRepository,
-  UploadStoragePort,
   UploadSessionState,
   VideoStatusRecord,
 } from './uploads/contracts.js';
@@ -54,59 +54,6 @@ async function requireLiveUpload(record: UploadSessionRecord, repository: Upload
   }
 }
 
-async function initializeUploadSession(
-  repository: UploadRepository,
-  storage: UploadStoragePort,
-  sessionId: string,
-): Promise<UploadSessionRecord | null> {
-  // Persist one lease owner before making storage calls.
-  const claim = await repository.claimInitialization(sessionId, 120);
-  if (!claim) return repository.getSessionRecord(sessionId);
-
-  let existing: Array<{ uploadId: string; initiatedAt: Date | undefined }> = [];
-  // Storage requests stay outside database transactions; the lease protects later attachment.
-  try {
-    await storage.ensureBucket(AbortSignal.timeout(30_000));
-    if (!claim.storageUploadId) {
-      existing = await storage.listMultipartUploadsForKey({
-        bucket: storage.bucket,
-        key: claim.sourceKey,
-        signal: AbortSignal.timeout(30_000),
-      });
-    }
-  } catch (error) {
-    await repository.releaseInitialization(sessionId, claim.operationToken).catch(() => false);
-    throw error;
-  }
-
-  let uploadId = claim.storageUploadId;
-  if (!uploadId) {
-    if (existing.length > 0) {
-      existing.sort((left, right) => (left.initiatedAt?.getTime() ?? 0) - (right.initiatedAt?.getTime() ?? 0) || left.uploadId.localeCompare(right.uploadId));
-      uploadId = existing[0]!.uploadId;
-      for (const orphan of existing.slice(1)) {
-        const owner = await repository.renewInitialization(sessionId, claim.operationToken, 120);
-        if (!owner) return repository.getSessionRecord(sessionId);
-        if (owner.storageUploadId === orphan.uploadId) continue;
-        await storage.abortMultipart({ bucket: storage.bucket, key: claim.sourceKey, uploadId: orphan.uploadId, signal: AbortSignal.timeout(30_000) });
-      }
-    } else {
-      const created = await storage.createMultipart({
-        bucket: storage.bucket,
-        key: claim.sourceKey,
-        contentType: 'application/octet-stream',
-        signal: AbortSignal.timeout(30_000),
-      });
-      uploadId = created.uploadId;
-    }
-  }
-  if (!uploadId) throw new Error('Storage initialization did not produce a multipart upload ID.');
-  // The operation token prevents a stale initializer from attaching its upload.
-  const attached = await repository.attachStorageUpload(sessionId, claim.operationToken, uploadId);
-  if (!attached) return repository.getSessionRecord(sessionId);
-  return repository.getSessionRecord(sessionId);
-}
-
 async function findReplayOrRequireCapacity(
   repository: UploadRepository,
   capacity: StorageCapacity,
@@ -138,7 +85,7 @@ export interface UploadService {
   getParts(sessionId: string): Promise<{ parts: Array<{ part_number: number; etag: string; size: number; confirmed: boolean }>; missing_part_numbers: number[] }>;
   reportPartReceipt(sessionId: string, partNumber: number, etag: string, size: number): Promise<{ part_number: number; etag: string; size: number; confirmed: true }>;
   heartbeat(sessionId: string): Promise<{ session_id: string; last_activity_at: string; expires_at: string }>;
-  complete(sessionId: string): Promise<UploadSessionDetails>;
+  complete(sessionId: string, signal?: AbortSignal): Promise<UploadSessionDetails>;
   getVideoStatus(videoId: string): Promise<VideoStatusRecord>;
 }
 

@@ -134,4 +134,4 @@ Cleanup cần bản ghi hoặc trường tiến độ riêng và quyền sở h�
 - RETRY_WAIT giữ slot, không rò reservation khi restart/thất bại/hết hạn.
 - Không có READY trỏ vào file thiếu, attempt bị dọn hoặc output của lần chạy cũ.
 
-Browser resume và code upload completion thực hiện các transition đã mô tả, nhưng completion còn chờ nghiệm thu thật với PostgreSQL, SeaweedFS và Chrome. Recovery sau restart, expiration, chạy job và chuyển trạng thái media chưa triển khai. Các giới hạn xử lý vẫn là mặc định ban đầu, chờ kiểm chứng integration và media thật.
+Resume và completion đã có code thực thi. Worker hiện quét các phiên `CREATING`/`COMPLETING` không có owner hoặc lease đã hết, rồi gọi lại các thao tác có guard hiện có; unit test đã qua. Bằng chứng phục hồi bằng PostgreSQL/SeaweedFS thật và restart process vẫn còn thiếu. Chưa triển khai hết hạn cho tới khi chứng minh quyền URL và PUT đang bay được thu hồi an toàn. Chạy job và các trạng thái media chưa triển khai. Các giới hạn xử lý vẫn là mặc định ban đầu, chờ kiểm chứng integration và media thật.

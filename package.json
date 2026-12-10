@@ -19,6 +19,7 @@
     "build": "npm run build --workspaces --if-present",
     "test:upload-cleanup": "node --import tsx --test tests/e2e/storage-cleanup.test.ts",
     "test:upload-browser": "npm run test:upload-cleanup && node --env-file-if-exists=.env node_modules/@playwright/test/cli.js test --config=playwright.upload.config.ts",
+    "test:upload-recovery": "npm run test --workspace @video-streaming/core && npm run test --workspace @video-streaming/db && npm run test --workspace @video-streaming/worker",
     "typecheck": "tsc --build && npm run typecheck:tests",
     "lint": "eslint .",
     "dev:api": "npm run dev --workspace apps/api",

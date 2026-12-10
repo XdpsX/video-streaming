@@ -14,6 +14,7 @@ import {
   IdempotencyConflictError,
   InputValidationError,
   listUploadPartReceipts,
+  listUploadRecoveryCandidates,
   reconcileUploadPartReceipts,
   reconcileUploadCompletionParts,
   releaseUploadInitialization,
@@ -30,7 +31,7 @@ import {
   type Database,
 } from './index.js';
 import { UploadDomainError } from '@video-streaming/core';
-import type { UploadCompletionRepository, UploadSessionState } from '@video-streaming/core';
+import type { UploadRecoveryRepository, UploadSessionState } from '@video-streaming/core';
 
 function mapDatabaseError(error: unknown): never {
   if (error instanceof UploadDomainError) throw error;
@@ -55,7 +56,7 @@ async function mapped<T>(operation: () => Promise<T>): Promise<T> {
 
 const sessionStates = new Set<UploadSessionState>(['CREATING', 'UPLOADING', 'COMPLETING', 'COMPLETED', 'EXPIRING', 'EXPIRED', 'FAILED']);
 
-export function createUploadRepository(database: Database): UploadCompletionRepository {
+export function createUploadRepository(database: Database): UploadRecoveryRepository {
   return {
     async findAdmission(input) {
       return mapped(async () => await findUploadAdmission(database, input));
@@ -88,6 +89,9 @@ export function createUploadRepository(database: Database): UploadCompletionRepo
     },
     async getDatabaseNow() {
       return mapped(async () => await getDatabaseNow(database));
+    },
+    async listRecoveryCandidates(limit) {
+      return mapped(async () => await listUploadRecoveryCandidates(database, limit));
     },
     async heartbeatSession(sessionId) {
       return mapped(async () => await heartbeatUploadSession(database, sessionId));

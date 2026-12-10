@@ -13,6 +13,7 @@ export default tseslint.config(
           maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 24,
           allowDefaultProject: [
             'apps/api/test/*.ts',
+            'apps/worker/test/*.ts',
             'apps/web/test/*.ts',
             'apps/web/vite.config.ts',
             'playwright.upload.config.ts',

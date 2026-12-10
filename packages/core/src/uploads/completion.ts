@@ -140,10 +140,13 @@ async function verifyStoredSource(
 async function withLease<T>(
   repository: UploadCompletionDependencies['repository'],
   claim: CompletionClaim,
+  parentSignal: AbortSignal | undefined,
   operation: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
   const controller = new AbortController();
-  const operationSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(COMPLETION_OPERATION_TIMEOUT_MS)]);
+  const signals = [controller.signal, AbortSignal.timeout(COMPLETION_OPERATION_TIMEOUT_MS)];
+  if (parentSignal) signals.push(parentSignal);
+  const operationSignal = AbortSignal.any(signals);
   let renewing = false;
   let lost = false;
   const timer = setInterval(() => {
@@ -192,8 +195,9 @@ async function reconcileClaim(
   repository: UploadCompletionDependencies['repository'],
   storage: UploadCompletionDependencies['storage'],
   claim: CompletionClaim,
+  signal?: AbortSignal,
 ): Promise<void> {
-  await withLease(repository, claim, async (signal) => {
+  await withLease(repository, claim, signal, async (signal) => {
     let source = await tryVerifyExistingSource(storage, claim, signal);
     if (!source) {
       const parts = await storage.listParts({
@@ -235,6 +239,7 @@ async function reconcileClaim(
     // A failed conditional finalization means this caller cannot claim the session reached COMPLETED.
     if (!finalized) return;
   }).catch(async (error: unknown) => {
+    if (signal?.aborted) throw signal.reason ?? error;
     if (error instanceof UploadDomainError && error.code === 'SOURCE_IDENTITY_MISMATCH') {
       // Report a terminal mismatch only after the current owner successfully records FAILED.
       if (await repository.failCompletion(claim.sessionId, claim.operationToken)) throw error;
@@ -252,17 +257,26 @@ async function reconcileClaim(
 
 export function createUploadCompletionService(dependencies: UploadCompletionDependencies) {
   const { repository, storage } = dependencies;
+  const reconcile = async (sessionId: string, signal?: AbortSignal): Promise<void> => {
+    if (signal?.aborted) throw signal.reason ?? new Error('Upload completion recovery was canceled.');
+    const claim = await repository.claimCompletion(sessionId, OPERATION_LEASE_SECONDS);
+    if (claim) await reconcileClaim(repository, storage, claim, signal);
+  };
 
   return {
-    async complete(sessionId: string): Promise<UploadSessionDetails> {
+    async complete(sessionId: string, signal?: AbortSignal): Promise<UploadSessionDetails> {
+      if (signal?.aborted) throw signal.reason ?? new Error('Upload completion was canceled.');
       // Persist intent first so a retry can recover after a lost API response.
       await repository.beginCompletion(sessionId);
       // Only the current lease owner may reconcile storage and finalize the source.
-      const claim = await repository.claimCompletion(sessionId, OPERATION_LEASE_SECONDS);
-      if (claim) await reconcileClaim(repository, storage, claim);
+      await reconcile(sessionId, signal);
       const current = await repository.getSessionRecord(sessionId);
       if (!current) throw new UploadDomainError('NOT_FOUND', 'Upload session was not found.');
       return details(current);
+    },
+
+    async reconcile(sessionId: string, signal: AbortSignal): Promise<void> {
+      await reconcile(sessionId, signal);
     },
 
     async getVideoStatus(videoId: string): Promise<VideoStatusRecord> {

@@ -56,7 +56,8 @@ export async function claimUploadInitialization(
   return database.transaction(async (transaction) => {
     const session = await transaction('upload_sessions').where({ id: sessionId }).forUpdate().first();
     if (!session) throw new UploadSessionNotFoundError('Upload session was not found.');
-    if (session.state !== 'CREATING') return null;
+    if (session.state !== 'CREATING' || !(await transaction('upload_sessions').where({ id: sessionId, state: 'CREATING' })
+      .whereRaw('expires_at > clock_timestamp()').first())) return null;
     const active = await transaction('upload_sessions').where({ id: sessionId })
       .whereRaw('operation_lease_until > clock_timestamp()').first();
     if (active) return null;
@@ -88,7 +89,7 @@ export async function attachStorageUpload(
       id: sessionId,
       state: 'CREATING',
       operation_token: operationToken,
-    }).whereRaw('operation_lease_until > clock_timestamp()').update({
+    }).whereRaw('operation_lease_until > clock_timestamp() AND expires_at > clock_timestamp()').update({
       storage_upload_id: storageUploadId,
       state: 'UPLOADING',
       operation_token: null,
@@ -134,7 +135,7 @@ export async function renewUploadInitialization(
       id: sessionId,
       state: 'CREATING',
       operation_token: operationToken,
-    }).whereRaw('operation_lease_until > clock_timestamp()').update({
+    }).whereRaw('operation_lease_until > clock_timestamp() AND expires_at > clock_timestamp()').update({
       operation_lease_until: transaction.raw("clock_timestamp() + (? * interval '1 second')", [leaseSeconds]),
       updated_at: transaction.raw('clock_timestamp()'),
       revision: transaction.raw('revision + 1'),

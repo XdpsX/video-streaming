@@ -134,4 +134,4 @@ Cleanup needs progress records/fields and conditional ownership; file deletion c
 - RETRY_WAIT retains its slot; restart/failure/expiration leak no reservations.
 - READY never points to missing media, deleted attempts or stale output.
 
-Browser resume and upload completion code implement the stated transitions, but completion still awaits real PostgreSQL, SeaweedFS and Chrome acceptance evidence. Automatic restart recovery, expiration, job execution and media transitions remain unimplemented. The processing limits above are initial defaults pending integration and real-media verification.
+Browser resume and upload completion implement the stated transitions. The worker now scans eligible ownerless/expired-lease `CREATING` and `COMPLETING` sessions and calls the existing guarded operations; its unit tests pass. Real PostgreSQL/SeaweedFS and process-restart recovery evidence is still pending. Expiration remains unimplemented until storage rights and in-flight PUT revocation are proven safe. Job execution and media transitions remain unimplemented. The processing limits above are initial defaults pending integration and real-media verification.

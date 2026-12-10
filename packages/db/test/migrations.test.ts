@@ -62,7 +62,7 @@ async function assertCyclicForeignKeysExist(): Promise<void> {
 
 test('schema can migrate up, roll back and migrate up again', async () => {
   const appliedFirst = await migrateLatest(database);
-  assert.deepEqual(appliedFirst.map((entry) => entry.split(':').at(-1)), ['001_initial_schema.mjs']);
+  assert.deepEqual(appliedFirst.map((entry) => entry.split(':').at(-1)), ['001_initial_schema.mjs', '002_upload_recovery.mjs']);
   await assertDomainTablesExist();
   await assertCyclicForeignKeysExist();
   assert.equal(await database('capacity_tokens').whereNull('holder_id').count('* as count').first().then((row) => Number(row?.count)), 5);
@@ -72,7 +72,7 @@ test('schema can migrate up, roll back and migrate up again', async () => {
   assert.equal(idleSlot?.lease_until, null);
 
   const [, rolledBack] = await database.migrate.rollback(migrationConfig, true);
-  assert.deepEqual(rolledBack, ['001_initial_schema.mjs']);
+  assert.deepEqual(rolledBack, ['002_upload_recovery.mjs', '001_initial_schema.mjs']);
   const remainingTables = await database('information_schema.tables')
     .select('table_name')
     .where({ table_schema: schemaName })
@@ -81,7 +81,7 @@ test('schema can migrate up, roll back and migrate up again', async () => {
   assert.equal(await database('knex_migrations').count('* as count').first().then((row) => Number(row?.count)), 0);
 
   const appliedSecond = await migrateLatest(database);
-  assert.deepEqual(appliedSecond.map((entry) => entry.split(':').at(-1)), ['001_initial_schema.mjs']);
+  assert.deepEqual(appliedSecond.map((entry) => entry.split(':').at(-1)), ['001_initial_schema.mjs', '002_upload_recovery.mjs']);
   await assertDomainTablesExist();
   await assertCyclicForeignKeysExist();
   assert.equal(await database('capacity_tokens').whereNull('holder_id').count('* as count').first().then((row) => Number(row?.count)), 5);
