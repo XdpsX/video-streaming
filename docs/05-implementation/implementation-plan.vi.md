@@ -1,6 +1,6 @@
 # Kế hoạch triển khai
 
-**Trạng thái:** M0 đã được nghiệm thu. Review độc lập ngày 2026-12-02 tái hiện việc nhận job không có reservation và rollback migration bị lỗi dù cả ba test hiện có đều pass. Cần sửa database admission và kiểm chứng hồi quy trước khi làm upload. Xem [bằng chứng review](experiments/database-admission-review.md). Các finding design review về admission, identity, completion/recovery, publication và process supervision đã được chuyển vào docs thiết kế hiện hành.
+**Trạng thái:** Môi trường local, admission database, upload ban đầu và resume đã được nghiệm thu trong giới hạn ghi tại [tiến độ](progress.md). Các sửa đổi ranh giới browser/backend upload đã qua review độc lập lại. Phần tiếp theo là completion, sau đó mới đến recovery với cổng review riêng; xem [bàn giao hiện tại](implementation-handoff.md) và [kế hoạch upload còn lại](upload-implementation-plan.vi.md). Completion, recovery, xử lý media và playback chưa triển khai. Phân bổ ngày bên dưới là mục tiêu ban đầu, không phải số ngày thực tế đã trôi qua.
 
 [Plan tiếng Anh](implementation-plan.md) · [Bàn giao hiện tại](implementation-handoff.md) · [Tiến độ/bằng chứng](progress.md) · [Diagram](../02-design/diagrams.md).
 

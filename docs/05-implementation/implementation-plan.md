@@ -1,6 +1,6 @@
 # Implementation plan
 
-**Status:** M0 accepted. Independent review on 2026-12-02 reproduced a job claim without a waiting reservation and a broken migration rollback despite all three existing tests passing. Database admission needs corrections and regression checks before upload work proceeds. See [review evidence](experiments/database-admission-review.md). Earlier design-review findings about admission, identity, completion recovery, publication and process supervision are reflected in the current design docs.
+**Status:** Local environment, database admission, initial upload and resume are accepted within the limits recorded in [progress](progress.md). Browser and upload-backend boundary corrections passed independent re-review. The next bounded deliverable is completion, followed by a separate recovery review gate; see the [current handoff](implementation-handoff.md) and [remaining upload plan](upload-implementation-plan.md). Completion, recovery, media processing and playback remain unimplemented. The original day allocation below is a planning target, not a record of elapsed time.
 
 [Vietnamese plan](implementation-plan.vi.md) · [Current execution handoff](implementation-handoff.md) · [Progress/evidence](progress.md) · [Diagrams](../02-design/diagrams.md).
 

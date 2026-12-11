@@ -1,30 +1,28 @@
 # Current implementation handoff
 
-This file is temporary execution coordination. Durable behavior and technical defaults live in the linked design and decision documents; this handoff can be shortened or retired when M1 is accepted.
+Temporary coordination only. Follow [AGENTS.md](../../AGENTS.md#ai-assisted-sdlc-durable-workflow-for-every-session); durable behavior belongs to design, code, runbook and evidence.
 
-## Current assignment: correct and re-review database admission
+## Current assignment: finish upload recovery and expiration
 
-**Status:** M0 is accepted. M1 remains incomplete because the review reproduced (1) a queued job claim without a waiting reservation and (2) a failed migration rollback (`2BP01`). Do not begin M2 until both findings are corrected and independently checked against PostgreSQL. Preserve the original run and review evidence: [database admission](experiments/database-admission.md) and [review findings](experiments/database-admission-review.md).
+Read the [documentation index](../README.md), [progress](progress.md), [remaining upload plan](upload-implementation-plan.md) / [Vietnamese version](upload-implementation-plan.vi.md), [API contract](../02-design/api-contract.md), [data/states](../02-design/data-and-states.md), [code conventions](../02-design/code-organization.md) and current accepted [stack decisions](../04-decisions/technology-selection.md).
 
-Read [AGENTS.md](../../AGENTS.md), the [implementation plan](implementation-plan.md), [data and states](../02-design/data-and-states.md), [API contract](../02-design/api-contract.md), [system design](../02-design/system-design.md), and [current decisions](../04-decisions/technical-decisions.md). The [documentation index](../README.md) explains which source owns each type of information.
+Bounded worker recovery for `CREATING`/`COMPLETING` is implemented and core/worker unit tests pass. The DB candidate tests could not connect to `127.0.0.1:5433`; Docker API access was denied and SeaweedFS at `127.0.0.1:8334` is unavailable. Safe expiration and process-restart acceptance are not implemented. See [recovery evidence](experiments/upload-recovery.md) and [latest completion/setup evidence](experiments/upload-completion.md#e2e-setup-cleanup-failure-path-hardening).
 
-### Deliverable and acceptance
+## Deliverable and stop
 
-- Reject an invalid queued-job claim without a waiting reservation atomically: job/video state unchanged, no attempt created and execution slot idle.
-- Use valid claim fixtures where every queued job has its own waiting token within the five-token limit; assert the selected job held a token before claim.
-- Remove the cyclic foreign-key dependencies in migration rollback. In an isolated PostgreSQL schema, verify migration up, rollback and up again.
-- Re-run the database service suite and record exact commands/results in a domain-named experiment report. Keep the previous findings visible until regression evidence resolves them.
-- Update EN/VI design and progress only where the verified behavior changes. A passing test alone does not complete acceptance if either reproduced defect remains.
+Continue the [detailed recovery and expiration plan](upload-recovery-plan.md) in order. The storage revocation experiment is the gate before expiration finalization. Before acceptance, run the PostgreSQL/storage suites, add and run process-restart checks, then rerun `npm run test:upload-browser` with PostgreSQL/SeaweedFS available and verify cleanup. A blocked/unrun check remains incomplete. Do not stage or commit. Preserve existing changes and index; temporary plans are not automatic commit targets.
 
-## After M1 acceptance
+- Reuse the existing worker process and completion reconciliation. Persist/claim ownership before storage effects; reject stale owners and keep storage calls outside long database transactions.
+- Recover interrupted creation/completion without a live API/browser, preserving one logical zero-attempt queued job and atomic reservation transfer. Leave the execution slot idle. Current code has only unit-test evidence; process restart is still required.
+- Expire abandoned uploads through guarded ownership and storage reconciliation before releasing only their capacity. Do not renew expiration merely by reading or recovering a session.
+- Keep routes/presenters in API, orchestration and narrow ports in core, atomic SQL in DB and SDK translation in storage. Preserve the direct call flow and short invariant comments documented in AGENTS.md.
+- Demonstrate real PostgreSQL/SeaweedFS revocation, restart/takeover, stale-owner rejection, expiration and capacity-release behavior. Record actual commands, failures and limits in `experiments/upload-recovery.md`, then update progress/runbook and affected paired design documents/diagrams.
+- **Stop for review after Recovery.** Do not start the media job runner, transcoding, playback or general cleanup.
 
-The next assignment is M2: implement upload API and the minimal React + TypeScript browser upload/resume flow against the [API contract](../02-design/api-contract.md) and [design defaults](../02-design/data-and-states.md). Acceptance requires real multipart resume, same-file identity validation, and durable completion/recovery evidence. Do not start worker/transcoding behavior before its planned gate.
+## Following assignment, after recovery review
 
-## Project execution references
+Plan the media job runner against the accepted validation/transcoding design. Recovery acceptance alone does not establish media validity, playable output or publication safety.
 
-- [Implementation plan](implementation-plan.md): milestones, dependencies and acceptance gates.
-- [Progress](progress.md): compact current status and evidence links.
-- [Local runbook](runbook.md): current environment commands.
-- [Project workflow](../../AGENTS.md#ai-assisted-sdlc-durable-workflow-for-every-session): task scoping, verification, review and closeout.
+## Lifecycle
 
-The API and worker are separate entrypoints in one repository and may share modules and an image. At present, API health endpoints and a worker scaffold are all that run; the browser is a static Vite placeholder. React with TypeScript and Vite is the agreed frontend baseline, but no React dependencies or UI behavior have been implemented. See the [system design](../02-design/system-design.md) and [technology decision](../04-decisions/technical-decisions.md).
+The remaining upload plan replaces the obsolete initial-upload/resume checklists in this handoff. Historical findings and test results remain in linked experiment reports. Retire temporary coordination only after useful instructions/evidence have durable homes and incoming links are repaired.
