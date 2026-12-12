@@ -1,6 +1,7 @@
 import { UploadDomainError } from './uploads/errors.js';
 import { createUploadCompletionService } from './uploads/completion.js';
 import { initializeUploadSession } from './uploads/initialization.js';
+import { UPLOAD_ERROR_CODE, UPLOAD_POLICY, UPLOAD_SESSION_STATE } from './uploads/constants.js';
 import type {
   CreateUploadSessionInput,
   UploadCompletionDependencies,
@@ -10,8 +11,6 @@ import type {
   UploadSessionState,
   VideoStatusRecord,
 } from './uploads/contracts.js';
-
-const MIN_STORAGE_HEADROOM_BYTES = 10 * 1024 ** 3;
 
 export interface UploadSessionDetails {
   videoId: string;
@@ -41,16 +40,16 @@ function sessionDetails(record: UploadSessionRecord): UploadSessionDetails {
 
 async function requireSession(repository: UploadRepository, sessionId: string): Promise<UploadSessionRecord> {
   const record = await repository.getSessionRecord(sessionId);
-  if (!record) throw new UploadDomainError('NOT_FOUND', 'Upload session was not found.');
+  if (!record) throw new UploadDomainError(UPLOAD_ERROR_CODE.NOT_FOUND, 'Upload session was not found.');
   return record;
 }
 
 async function requireLiveUpload(record: UploadSessionRecord, repository: UploadRepository): Promise<void> {
-  if (record.state !== 'UPLOADING' || !record.storageUploadId) {
-    throw new UploadDomainError('INVALID_STATE', 'Upload session is not accepting part operations.');
+  if (record.state !== UPLOAD_SESSION_STATE.UPLOADING || !record.storageUploadId) {
+    throw new UploadDomainError(UPLOAD_ERROR_CODE.INVALID_STATE, 'Upload session is not accepting part operations.');
   }
   if (record.expiresAt.getTime() <= (await repository.getDatabaseNow()).getTime()) {
-    throw new UploadDomainError('UPLOAD_EXPIRED', 'Upload session has expired.');
+    throw new UploadDomainError(UPLOAD_ERROR_CODE.UPLOAD_EXPIRED, 'Upload session has expired.');
   }
 }
 
@@ -68,12 +67,12 @@ async function findReplayOrRequireCapacity(
   } catch {
     const concurrentReplay = await repository.findAdmission(input);
     if (concurrentReplay) return concurrentReplay;
-    throw new UploadDomainError('STORAGE_UNAVAILABLE', 'Storage volume free space could not be verified.', true);
+    throw new UploadDomainError(UPLOAD_ERROR_CODE.STORAGE_UNAVAILABLE, 'Storage volume free space could not be verified.', true);
   }
-  if (!Number.isFinite(availableBytes) || availableBytes < MIN_STORAGE_HEADROOM_BYTES) {
+  if (!Number.isFinite(availableBytes) || availableBytes < UPLOAD_POLICY.MIN_STORAGE_HEADROOM_GIB * 1024 ** 3) {
     const concurrentReplay = await repository.findAdmission(input);
     if (concurrentReplay) return concurrentReplay;
-    throw new UploadDomainError('STORAGE_UNAVAILABLE', 'At least 10 GiB of free storage volume space is required for intake.', true);
+    throw new UploadDomainError(UPLOAD_ERROR_CODE.STORAGE_UNAVAILABLE, `At least ${UPLOAD_POLICY.MIN_STORAGE_HEADROOM_GIB} GiB of free storage volume space is required for intake.`, true);
   }
   return null;
 }
@@ -105,9 +104,9 @@ export function createUploadService(
         record = await initializeUploadSession(repository, storage, admission.sessionId);
       } catch (error) {
         if (error instanceof UploadDomainError) throw error;
-        throw new UploadDomainError('STORAGE_UNAVAILABLE', 'Storage initialization is pending; retry this request with the same idempotency key.', true);
+        throw new UploadDomainError(UPLOAD_ERROR_CODE.STORAGE_UNAVAILABLE, 'Storage initialization is pending; retry this request with the same idempotency key.', true);
       }
-      if (!record) throw new UploadDomainError('NOT_FOUND', 'Upload session was not found.');
+  if (!record) throw new UploadDomainError(UPLOAD_ERROR_CODE.NOT_FOUND, 'Upload session was not found.');
       return { ...sessionDetails(record), replayed: admission.replayed };
     },
 
@@ -118,16 +117,23 @@ export function createUploadService(
     async createPartUrls(sessionId, partNumbers) {
       const record = await requireSession(repository, sessionId);
       await requireLiveUpload(record, repository);
-      if (!Array.isArray(partNumbers) || partNumbers.length < 1 || partNumbers.length > 10 ||
+      if (!Array.isArray(partNumbers) || partNumbers.length < 1 || partNumbers.length > UPLOAD_POLICY.MAX_PART_URLS_PER_REQUEST ||
         partNumbers.some((number) => !Number.isInteger(number) || number < 1 || number > record.partCount) ||
         new Set(partNumbers).size !== partNumbers.length) {
-        throw new UploadDomainError('INVALID_PART', 'Request one to ten distinct, in-range part numbers.');
+        throw new UploadDomainError(UPLOAD_ERROR_CODE.INVALID_PART, `Request 1 to ${UPLOAD_POLICY.MAX_PART_URLS_PER_REQUEST} distinct, in-range part numbers.`);
       }
-      const now = await repository.getDatabaseNow();
-      const remainingSeconds = Math.floor((record.expiresAt.getTime() - now.getTime()) / 1000);
-      if (remainingSeconds < 1) throw new UploadDomainError('UPLOAD_EXPIRED', 'Upload session has expired.');
-      const lifetime = Math.min(300, remainingSeconds);
-      const expiresAt = new Date(now.getTime() + lifetime * 1000).toISOString();
+      const rightsWindow = await repository.recordPartUrlRights(sessionId, UPLOAD_POLICY.MAX_PART_URL_LIFETIME_SECONDS);
+      if (!rightsWindow) {
+        const latest = await repository.getSessionRecord(sessionId);
+        if (latest && latest.state !== UPLOAD_SESSION_STATE.UPLOADING) {
+          throw new UploadDomainError(UPLOAD_ERROR_CODE.INVALID_STATE, 'Upload session is not accepting part operations.');
+        }
+        throw new UploadDomainError(UPLOAD_ERROR_CODE.UPLOAD_EXPIRED, 'Upload session has expired.');
+      }
+      const remainingSeconds = Math.floor((rightsWindow.expiresAt.getTime() - rightsWindow.now.getTime()) / 1000);
+      if (remainingSeconds < 1) throw new UploadDomainError(UPLOAD_ERROR_CODE.UPLOAD_EXPIRED, 'Upload session has expired.');
+      const lifetime = Math.min(UPLOAD_POLICY.MAX_PART_URL_LIFETIME_SECONDS, remainingSeconds);
+      const expiresAt = new Date(rightsWindow.now.getTime() + lifetime * 1000).toISOString();
       const parts = await Promise.all(partNumbers.map(async (partNumber) => ({
         part_number: partNumber,
         method: 'PUT' as const,
@@ -151,11 +157,11 @@ export function createUploadService(
         bucket: storage.bucket,
         key: record.sourceKey,
         uploadId: record.storageUploadId!,
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(UPLOAD_POLICY.STORAGE_REQUEST_TIMEOUT_MS),
       });
       const actual = actualParts.find((part) => part.partNumber === partNumber);
       if (!actual || actual.etag !== etag || actual.size !== size) {
-        throw new UploadDomainError('INVALID_PART', 'Reported ETag and size do not match the part currently stored.');
+        throw new UploadDomainError(UPLOAD_ERROR_CODE.INVALID_PART, 'Reported ETag and size do not match the part currently stored.');
       }
       await repository.savePartReceipt(sessionId, { partNumber, etag, size });
       return { part_number: partNumber, etag, size, confirmed: true };
@@ -164,7 +170,7 @@ export function createUploadService(
     async getParts(sessionId) {
       const record = await requireSession(repository, sessionId);
       await requireLiveUpload(record, repository);
-      const actualParts = await storage.listParts({ bucket: storage.bucket, key: record.sourceKey, uploadId: record.storageUploadId!, signal: AbortSignal.timeout(30_000) });
+      const actualParts = await storage.listParts({ bucket: storage.bucket, key: record.sourceKey, uploadId: record.storageUploadId!, signal: AbortSignal.timeout(UPLOAD_POLICY.STORAGE_REQUEST_TIMEOUT_MS) });
       await repository.reconcilePartReceipts(sessionId, actualParts);
       const receipts = await repository.listPartReceipts(sessionId);
       const byReceipt = new Map(receipts.map((receipt) => [receipt.partNumber, receipt]));
@@ -184,9 +190,9 @@ export function createUploadService(
 
     async heartbeat(sessionId) {
       const record = await requireSession(repository, sessionId);
-      if (record.state !== 'UPLOADING') throw new UploadDomainError('INVALID_STATE', 'Only UPLOADING sessions can be renewed.');
+      if (record.state !== UPLOAD_SESSION_STATE.UPLOADING) throw new UploadDomainError(UPLOAD_ERROR_CODE.INVALID_STATE, `Only ${UPLOAD_SESSION_STATE.UPLOADING} sessions can be renewed.`);
       const expiresAt = await repository.heartbeatSession(sessionId);
-      if (!expiresAt) throw new UploadDomainError('UPLOAD_EXPIRED', 'Upload session has expired.');
+      if (!expiresAt) throw new UploadDomainError(UPLOAD_ERROR_CODE.UPLOAD_EXPIRED, 'Upload session has expired.');
       const lastActivity = await repository.getDatabaseNow();
       return { session_id: sessionId, last_activity_at: lastActivity.toISOString(), expires_at: expiresAt.toISOString() };
     },

@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { UPLOAD_ERROR_CODE, UPLOAD_POLICY, UPLOAD_SESSION_STATE, VIDEO_STATE, type VideoStatusRecord } from '@video-streaming/core';
 import type { Database } from './index.js';
 import { UploadSessionExpiredError, UploadSessionNotFoundError, UploadSessionUnavailableError, UploadSourceIdentityError } from './upload-sessions.js';
 
 function assertOperationLease(leaseSeconds: number, operation: string): void {
-  if (!Number.isInteger(leaseSeconds) || leaseSeconds < 1 || leaseSeconds > 300) {
-    throw new TypeError(`${operation} lease must be between 1 and 300 seconds.`);
+  if (!Number.isInteger(leaseSeconds) || leaseSeconds < 1 || leaseSeconds > UPLOAD_POLICY.MAX_OPERATION_LEASE_SECONDS) {
+    throw new TypeError(`${operation} lease must be between 1 and ${UPLOAD_POLICY.MAX_OPERATION_LEASE_SECONDS} seconds.`);
   }
 }
 
@@ -12,11 +13,11 @@ export async function beginUploadCompletion(database: Database, sessionId: strin
   await database.transaction(async (transaction) => {
     const session = await transaction('upload_sessions').where({ id: sessionId }).forUpdate().first();
     if (!session) throw new UploadSessionNotFoundError('Upload session was not found.');
-    if (session.state === 'COMPLETED' || session.state === 'COMPLETING') return;
-    if (session.state !== 'UPLOADING') throw new UploadSessionUnavailableError('Upload session cannot be completed in its current state.');
-    const changed = await transaction('upload_sessions').where({ id: sessionId, state: 'UPLOADING' })
+    if (session.state === UPLOAD_SESSION_STATE.COMPLETED || session.state === UPLOAD_SESSION_STATE.COMPLETING) return;
+    if (session.state !== UPLOAD_SESSION_STATE.UPLOADING) throw new UploadSessionUnavailableError('Upload session cannot be completed in its current state.');
+    const changed = await transaction('upload_sessions').where({ id: sessionId, state: UPLOAD_SESSION_STATE.UPLOADING })
       .whereRaw('expires_at > clock_timestamp()').update({
-        state: 'COMPLETING',
+        state: UPLOAD_SESSION_STATE.COMPLETING,
         updated_at: transaction.raw('clock_timestamp()'),
         revision: transaction.raw('revision + 1'),
       });
@@ -39,17 +40,17 @@ export interface UploadCompletionClaim {
 export async function claimUploadCompletion(
   database: Database,
   sessionId: string,
-  leaseSeconds = 120,
+  leaseSeconds: number = UPLOAD_POLICY.DEFAULT_OPERATION_LEASE_SECONDS,
 ): Promise<UploadCompletionClaim | null> {
   assertOperationLease(leaseSeconds, 'Upload completion');
   return database.transaction(async (transaction) => {
     const session = await transaction('upload_sessions').where({ id: sessionId }).forUpdate().first();
     if (!session) throw new UploadSessionNotFoundError('Upload session was not found.');
-    if (session.state !== 'COMPLETING' || !session.storage_upload_id) return null;
+    if (session.state !== UPLOAD_SESSION_STATE.COMPLETING || !session.storage_upload_id) return null;
     if (await transaction('upload_sessions').where({ id: sessionId })
       .whereRaw('operation_lease_until > clock_timestamp()').first()) return null;
     const operationToken = randomUUID();
-    const changed = await transaction('upload_sessions').where({ id: sessionId, state: 'COMPLETING' })
+    const changed = await transaction('upload_sessions').where({ id: sessionId, state: UPLOAD_SESSION_STATE.COMPLETING })
       .where((query) => query.whereNull('operation_lease_until').orWhereRaw('operation_lease_until <= clock_timestamp()'))
       .update({
         operation_token: operationToken,
@@ -78,10 +79,10 @@ export async function renewUploadCompletion(
   database: Database,
   sessionId: string,
   operationToken: string,
-  leaseSeconds = 120,
+  leaseSeconds: number = UPLOAD_POLICY.DEFAULT_OPERATION_LEASE_SECONDS,
 ): Promise<boolean> {
   assertOperationLease(leaseSeconds, 'Upload completion');
-  const renewed = await database('upload_sessions').where({ id: sessionId, state: 'COMPLETING', operation_token: operationToken })
+  const renewed = await database('upload_sessions').where({ id: sessionId, state: UPLOAD_SESSION_STATE.COMPLETING, operation_token: operationToken })
     .whereRaw('operation_lease_until > clock_timestamp()').update({
       operation_lease_until: database.raw("clock_timestamp() + (? * interval '1 second')", [leaseSeconds]),
       updated_at: database.raw('clock_timestamp()'),
@@ -91,7 +92,7 @@ export async function renewUploadCompletion(
 }
 
 async function ownsCompletion(transaction: Database, sessionId: string, operationToken: string): Promise<boolean> {
-  return Boolean(await transaction('upload_sessions').where({ id: sessionId, state: 'COMPLETING', operation_token: operationToken })
+  return Boolean(await transaction('upload_sessions').where({ id: sessionId, state: UPLOAD_SESSION_STATE.COMPLETING, operation_token: operationToken })
     .whereRaw('operation_lease_until > clock_timestamp()').first());
 }
 
@@ -122,9 +123,9 @@ export async function resumeUploadAfterMissingParts(
   sessionId: string,
   operationToken: string,
 ): Promise<boolean> {
-  const changed = await database('upload_sessions').where({ id: sessionId, state: 'COMPLETING', operation_token: operationToken })
+  const changed = await database('upload_sessions').where({ id: sessionId, state: UPLOAD_SESSION_STATE.COMPLETING, operation_token: operationToken })
     .whereRaw('operation_lease_until > clock_timestamp() AND expires_at > clock_timestamp()').update({
-      state: 'UPLOADING',
+      state: UPLOAD_SESSION_STATE.UPLOADING,
       operation_token: null,
       operation_lease_until: null,
       updated_at: database.raw('clock_timestamp()'),
@@ -141,16 +142,16 @@ export async function failUploadCompletion(
   return database.transaction(async (transaction) => {
     const session = await transaction('upload_sessions').where({ id: sessionId }).forUpdate().first();
     if (!session || !(await ownsCompletion(transaction, sessionId, operationToken))) return false;
-    const failedSession = await transaction('upload_sessions').where({ id: sessionId, state: 'COMPLETING', operation_token: operationToken }).update({
-      state: 'FAILED',
+    const failedSession = await transaction('upload_sessions').where({ id: sessionId, state: UPLOAD_SESSION_STATE.COMPLETING, operation_token: operationToken }).update({
+      state: UPLOAD_SESSION_STATE.FAILED,
       operation_token: null,
       operation_lease_until: null,
       updated_at: transaction.raw('clock_timestamp()'),
       revision: transaction.raw('revision + 1'),
     });
-    const failedVideo = await transaction('videos').where({ id: session.video_id, state: 'UPLOADING' }).update({
-      state: 'FAILED',
-      error_code: 'SOURCE_IDENTITY_MISMATCH',
+    const failedVideo = await transaction('videos').where({ id: session.video_id, state: VIDEO_STATE.UPLOADING }).update({
+      state: VIDEO_STATE.FAILED,
+      error_code: UPLOAD_ERROR_CODE.SOURCE_IDENTITY_MISMATCH,
       updated_at: transaction.raw('clock_timestamp()'),
       revision: transaction.raw('revision + 1'),
     });
@@ -177,7 +178,7 @@ export async function finalizeUploadCompletion(
       throw new UploadSourceIdentityError('Verified source evidence does not match the upload session identity.');
     }
     const video = await transaction('videos').where({ id: session.video_id }).forUpdate().first();
-    if (!video || video.state !== 'UPLOADING') throw new Error('Completion requires its video to remain UPLOADING.');
+    if (!video || video.state !== VIDEO_STATE.UPLOADING) throw new Error(`Completion requires its video to remain ${VIDEO_STATE.UPLOADING}.`);
     const existingJob = await transaction('jobs').where({ video_id: session.video_id, processing_version: video.processing_version }).first();
     if (existingJob) throw new Error('A processing job already exists for an uncompleted upload session.');
     const reservation = await transaction('capacity_tokens').where({ holder_type: 'session', holder_id: sessionId }).forUpdate().first();
@@ -191,20 +192,20 @@ export async function finalizeUploadCompletion(
       processing_version: video.processing_version,
       state: 'QUEUED',
       attempt_count: 0,
-      max_attempts: 3,
+      max_attempts: UPLOAD_POLICY.MAX_PROCESSING_ATTEMPTS,
     });
     const completedSession = await transaction('upload_sessions').where({
       id: sessionId,
-      state: 'COMPLETING',
+      state: UPLOAD_SESSION_STATE.COMPLETING,
       operation_token: operationToken,
     }).whereRaw('operation_lease_until > clock_timestamp()').update({
-      state: 'COMPLETED',
+      state: UPLOAD_SESSION_STATE.COMPLETED,
       operation_token: null,
       operation_lease_until: null,
       updated_at: transaction.raw('clock_timestamp()'),
       revision: transaction.raw('revision + 1'),
     });
-    const queuedVideo = await transaction('videos').where({ id: session.video_id, state: 'UPLOADING' }).update({
+    const queuedVideo = await transaction('videos').where({ id: session.video_id, state: VIDEO_STATE.UPLOADING }).update({
       state: 'QUEUED',
       updated_at: transaction.raw('clock_timestamp()'),
       revision: transaction.raw('revision + 1'),
@@ -227,7 +228,7 @@ export async function getVideoStatusRecord(
   videoId: string,
 ): Promise<{
   videoId: string;
-  state: 'UPLOADING' | 'QUEUED' | 'PROCESSING' | 'READY' | 'FAILED' | 'EXPIRED';
+  state: VideoStatusRecord['state'];
   attemptCount: number;
   maxAttempts: number;
   canPlay: boolean;
@@ -245,9 +246,9 @@ export async function getVideoStatusRecord(
     videoId,
     state: row.state,
     attemptCount: Number(row.attempt_count ?? 0),
-    maxAttempts: Number(row.max_attempts ?? 3),
-    canPlay: row.state === 'READY' && row.published_attempt_id !== null,
-    error: row.state === 'FAILED'
+    maxAttempts: Number(row.max_attempts ?? UPLOAD_POLICY.MAX_PROCESSING_ATTEMPTS),
+    canPlay: row.state === VIDEO_STATE.READY && row.published_attempt_id !== null,
+    error: row.state === VIDEO_STATE.FAILED
       ? {
         code: row.last_error_code ?? row.error_code ?? 'PROCESSING_FAILED',
         message: row.last_error_message ?? 'Video processing failed.',

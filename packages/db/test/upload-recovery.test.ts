@@ -37,15 +37,16 @@ function input(key: string) {
   };
 }
 
-test('candidate discovery skips live owners and expired creation sessions', async () => {
+test('candidate discovery keeps expired sessions eligible for late artifact cleanup even when a replacement upload is attached', async () => {
   const sessions: Array<{ sessionId: string; videoId: string; requestKey: string }> = [];
   try {
-    for (const state of ['CREATING', 'CREATING', 'CREATING', 'COMPLETING', 'COMPLETING']) {
+    for (const state of ['CREATING', 'CREATING', 'CREATING', 'COMPLETING', 'COMPLETING', 'EXPIRED']) {
       const requestKey = `recovery-candidate-${randomUUID()}`;
       const admitted = await createUploadAdmission(database, input(requestKey));
       sessions.push({ ...admitted, requestKey });
       await database('upload_sessions').where({ id: admitted.sessionId }).update({ state });
     }
+    await database('upload_sessions').where({ id: sessions[5]!.sessionId }).update({ storage_upload_id: 'initializer-b-upload' });
     await database('upload_sessions').where({ id: sessions[1]!.sessionId }).update({
       operation_token: randomUUID(),
       operation_lease_until: database.raw("clock_timestamp() + interval '1 minute'"),
@@ -61,9 +62,27 @@ test('candidate discovery skips live owners and expired creation sessions', asyn
 
     const candidates = await listUploadRecoveryCandidates(database, 5);
     const recoveredIds = candidates.map((candidate) => candidate.sessionId);
-    assert.deepEqual(new Set(recoveredIds), new Set([sessions[0]!.sessionId, sessions[3]!.sessionId]));
-    assert.equal(candidates.find((candidate) => candidate.sessionId === sessions[0]!.sessionId)?.state, 'CREATING');
-    assert.equal(candidates.find((candidate) => candidate.sessionId === sessions[3]!.sessionId)?.state, 'COMPLETING');
+    assert.deepEqual(new Set(recoveredIds), new Set([sessions[0]!.sessionId, sessions[2]!.sessionId, sessions[3]!.sessionId, sessions[5]!.sessionId]));
+    assert.deepEqual(candidates.find((candidate) => candidate.sessionId === sessions[0]!.sessionId), {
+      sessionId: sessions[0]!.sessionId,
+      state: 'CREATING',
+      kind: 'INITIALIZE',
+    });
+    assert.deepEqual(candidates.find((candidate) => candidate.sessionId === sessions[2]!.sessionId), {
+      sessionId: sessions[2]!.sessionId,
+      state: 'CREATING',
+      kind: 'EXPIRE',
+    });
+    assert.deepEqual(candidates.find((candidate) => candidate.sessionId === sessions[3]!.sessionId), {
+      sessionId: sessions[3]!.sessionId,
+      state: 'COMPLETING',
+      kind: 'COMPLETE',
+    });
+    assert.deepEqual(candidates.find((candidate) => candidate.sessionId === sessions[5]!.sessionId), {
+      sessionId: sessions[5]!.sessionId,
+      state: 'EXPIRED',
+      kind: 'EXPIRE',
+    });
     assert.equal(await claimUploadInitialization(database, sessions[2]!.sessionId), null);
   } finally {
     for (const session of sessions) {

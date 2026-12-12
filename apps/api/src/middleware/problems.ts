@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ErrorRequestHandler, RequestHandler, Response } from 'express';
-import { UploadDomainError, type UploadErrorCode } from '@video-streaming/core';
+import { UPLOAD_ERROR_CODE, UploadDomainError, type UploadErrorCode } from '@video-streaming/core';
+import { API_ERROR_CODE, HTTP_STATUS } from '../constants.js';
 
 interface ProblemShape {
   status: number;
@@ -17,16 +18,16 @@ class HttpProblemError extends Error {
 }
 
 const domainStatuses: Record<UploadErrorCode, number> = {
-  NOT_FOUND: 404,
-  INVALID_STATE: 409,
-  UPLOAD_EXPIRED: 410,
-  INVALID_PART: 422,
-  CAPACITY_FULL: 503,
-  IDEMPOTENCY_CONFLICT: 409,
-  INVALID_REQUEST: 400,
-  STORAGE_UNAVAILABLE: 503,
-  PARTS_INCOMPLETE: 409,
-  SOURCE_IDENTITY_MISMATCH: 422,
+  [UPLOAD_ERROR_CODE.NOT_FOUND]: HTTP_STATUS.NOT_FOUND,
+  [UPLOAD_ERROR_CODE.INVALID_STATE]: HTTP_STATUS.CONFLICT,
+  [UPLOAD_ERROR_CODE.UPLOAD_EXPIRED]: HTTP_STATUS.GONE,
+  [UPLOAD_ERROR_CODE.INVALID_PART]: HTTP_STATUS.UNPROCESSABLE_ENTITY,
+  [UPLOAD_ERROR_CODE.CAPACITY_FULL]: HTTP_STATUS.SERVICE_UNAVAILABLE,
+  [UPLOAD_ERROR_CODE.IDEMPOTENCY_CONFLICT]: HTTP_STATUS.CONFLICT,
+  [UPLOAD_ERROR_CODE.INVALID_REQUEST]: HTTP_STATUS.BAD_REQUEST,
+  [UPLOAD_ERROR_CODE.STORAGE_UNAVAILABLE]: HTTP_STATUS.SERVICE_UNAVAILABLE,
+  [UPLOAD_ERROR_CODE.PARTS_INCOMPLETE]: HTTP_STATUS.CONFLICT,
+  [UPLOAD_ERROR_CODE.SOURCE_IDENTITY_MISMATCH]: HTTP_STATUS.UNPROCESSABLE_ENTITY,
 };
 
 function shape(error: unknown): ProblemShape {
@@ -37,13 +38,13 @@ function shape(error: unknown): ProblemShape {
     return { status: domainStatuses[error.code], code: error.code, title: error.code.replaceAll('_', ' '), detail: error.message, retryable: error.retryable };
   }
   const typed = error as { type?: string; status?: number; message?: string };
-  if (typed?.type === 'entity.too.large' && typed?.status === 413) {
-    return { status: 413, code: 'FILE_TOO_LARGE', title: 'Request too large', detail: 'The request exceeds the permitted size.', retryable: false };
+  if (typed?.type === 'entity.too.large' && typed?.status === HTTP_STATUS.PAYLOAD_TOO_LARGE) {
+    return { status: HTTP_STATUS.PAYLOAD_TOO_LARGE, code: API_ERROR_CODE.FILE_TOO_LARGE, title: 'Request too large', detail: 'The request exceeds the permitted size.', retryable: false };
   }
-  if (error instanceof SyntaxError && typed?.type === 'entity.parse.failed' && typed?.status === 400) {
-    return { status: 400, code: 'INVALID_REQUEST', title: 'Invalid request', detail: 'Request is malformed.', retryable: false };
+  if (error instanceof SyntaxError && typed?.type === 'entity.parse.failed' && typed?.status === HTTP_STATUS.BAD_REQUEST) {
+    return { status: HTTP_STATUS.BAD_REQUEST, code: UPLOAD_ERROR_CODE.INVALID_REQUEST, title: 'Invalid request', detail: 'Request is malformed.', retryable: false };
   }
-  return { status: 500, code: 'INTERNAL_ERROR', title: 'Internal server error', detail: 'The request could not be completed.', retryable: false };
+  return { status: HTTP_STATUS.INTERNAL_SERVER_ERROR, code: API_ERROR_CODE.INTERNAL_ERROR, title: 'Internal server error', detail: 'The request could not be completed.', retryable: false };
 }
 
 export const assignRequestId: RequestHandler = (_request, response, next) => {

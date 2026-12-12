@@ -1,6 +1,7 @@
 import express, { type Express } from 'express';
 import type { Database } from '@video-streaming/db';
-import type { UploadService } from '@video-streaming/core';
+import { UPLOAD_ERROR_CODE, type UploadService } from '@video-streaming/core';
+import { HTTP_STATUS, JSON_BODY_LIMIT } from './constants.js';
 import { assignRequestId, problem, problemHandler } from './middleware/problems.js';
 import { createUploadRouter } from './routes/uploads.js';
 
@@ -14,18 +15,18 @@ export function createApp(dependencies: AppDependencies): Express {
   const app = express();
   app.disable('x-powered-by');
   app.use(assignRequestId);
-  app.use(express.json({ limit: '16kb', strict: true }));
+  app.use(express.json({ limit: JSON_BODY_LIMIT, strict: true }));
 
   app.get('/health/live', (_request, response) => {
-    response.status(200).json({ status: 'live' });
+    response.status(HTTP_STATUS.OK).json({ status: 'live' });
   });
 
   app.get('/health/ready', async (_request, response) => {
     try {
       await dependencies.database.raw('select 1');
-      response.status(200).json({ status: 'ready', dependencies: { postgres: 'ready' } });
+      response.status(HTTP_STATUS.OK).json({ status: 'ready', dependencies: { postgres: 'ready' } });
     } catch {
-      response.status(503).json({ status: 'not_ready', dependencies: { postgres: 'unavailable' } });
+      response.status(HTTP_STATUS.SERVICE_UNAVAILABLE).json({ status: 'not_ready', dependencies: { postgres: 'unavailable' } });
     }
   });
 
@@ -33,7 +34,7 @@ export function createApp(dependencies: AppDependencies): Express {
   if (dependencies.webDirectory) {
     app.use(express.static(dependencies.webDirectory, { index: 'index.html', fallthrough: true, dotfiles: 'deny' }));
   }
-  app.use((_request, _response, next) => next(problem(404, 'NOT_FOUND', 'Route was not found.')));
+  app.use((_request, _response, next) => next(problem(HTTP_STATUS.NOT_FOUND, UPLOAD_ERROR_CODE.NOT_FOUND, 'Route was not found.')));
   app.use(problemHandler);
   return app;
 }

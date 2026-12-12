@@ -43,3 +43,33 @@ test('shutdown waits until the active recovery batch settles', async () => {
   await loop;
   assert.equal(batchSettled, true);
 });
+
+test('shutdown cancels the poll wait without starting another batch', async () => {
+  const controller = new AbortController();
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cleared = false;
+  let calls = 0;
+  globalThis.setTimeout = ((callback: Parameters<typeof setTimeout>[0], milliseconds?: number) => {
+    timer = originalSetTimeout(callback, milliseconds);
+    return timer;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((value?: ReturnType<typeof setTimeout>) => {
+    if (value === timer) cleared = true;
+    originalClearTimeout(value);
+  }) as typeof clearTimeout;
+  try {
+    const loop = runUploadRecoveryLoop(async () => { calls += 1; }, controller.signal, () => assert.fail('unexpected batch failure'));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    controller.abort(new Error('test shutdown during poll wait'));
+    await loop;
+  } finally {
+    if (timer) originalClearTimeout(timer);
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+  }
+
+  assert.equal(calls, 1);
+  assert.equal(cleared, true);
+});

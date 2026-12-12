@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import knex, { type Knex } from 'knex';
+import { UPLOAD_ERROR_CODE, UPLOAD_IDENTITY_ALGORITHM, UPLOAD_POLICY, UPLOAD_SESSION_STATE, VIDEO_STATE, type UploadIdentityAlgorithm } from '@video-streaming/core';
 
 export {
   attachStorageUpload,
@@ -11,6 +12,7 @@ export {
   listUploadPartReceipts,
   ownsUploadInitialization,
   reconcileUploadPartReceipts,
+  recordPartUrlRights,
   releaseUploadInitialization,
   renewUploadInitialization,
   saveUploadPartReceipt,
@@ -35,6 +37,14 @@ export {
 } from './upload-completion.js';
 export { createUploadRepository } from './upload-repository.js';
 export { listUploadRecoveryCandidates } from './upload-recovery.js';
+export {
+  advanceUploadExpirationPhase,
+  claimUploadExpiration,
+  confirmExpirationSourceDeletable,
+  finalizeUploadExpiration,
+  releaseUploadExpirationLease,
+  renewUploadExpiration,
+} from './upload-expiration.js';
 
 export type Database = Knex;
 
@@ -69,7 +79,7 @@ export interface CreateUploadSessionInput {
   title: string;
   filename: string;
   declaredSize: number;
-  identityAlgorithm: 'sha256';
+  identityAlgorithm: UploadIdentityAlgorithm;
   identityDigest: string;
 }
 
@@ -97,11 +107,11 @@ export async function findUploadAdmission(
 export class InputValidationError extends Error {}
 
 export class IdempotencyConflictError extends Error {
-  readonly code = 'IDEMPOTENCY_CONFLICT';
+  readonly code = UPLOAD_ERROR_CODE.IDEMPOTENCY_CONFLICT;
 }
 
 export class CapacityFullError extends Error {
-  readonly code = 'CAPACITY_FULL';
+  readonly code = UPLOAD_ERROR_CODE.CAPACITY_FULL;
 }
 
 export class AdmissionInvariantError extends Error {
@@ -116,23 +126,24 @@ function fingerprint(input: CreateUploadSessionInput): string {
     input.identityAlgorithm,
     input.identityDigest,
   ]);
-  return createHash('sha256').update(canonical).digest('hex');
+  return createHash(UPLOAD_IDENTITY_ALGORITHM.SHA256).update(canonical).digest('hex');
 }
 
 function validateAdmissionInput(input: CreateUploadSessionInput): void {
-  if (!input.idempotencyKey.trim() || input.idempotencyKey.length > 200) {
-    throw new InputValidationError('Idempotency key must contain 1–200 characters.');
+  if (!input.idempotencyKey.trim() || input.idempotencyKey.length > UPLOAD_POLICY.MAX_IDEMPOTENCY_KEY_LENGTH) {
+    throw new InputValidationError(`Idempotency key must contain 1–${UPLOAD_POLICY.MAX_IDEMPOTENCY_KEY_LENGTH} characters.`);
   }
-  if (!input.title.trim() || input.title.length > 120) {
-    throw new InputValidationError('Title must contain 1–120 characters.');
+  if (!input.title.trim() || input.title.length > UPLOAD_POLICY.MAX_VIDEO_TITLE_LENGTH) {
+    throw new InputValidationError(`Title must contain 1–${UPLOAD_POLICY.MAX_VIDEO_TITLE_LENGTH} characters.`);
   }
-  if (!input.filename.trim() || input.filename.length > 255) {
-    throw new InputValidationError('Filename must contain 1–255 characters.');
+  if (!input.filename.trim() || input.filename.length > UPLOAD_POLICY.MAX_FILENAME_LENGTH) {
+    throw new InputValidationError(`Filename must contain 1–${UPLOAD_POLICY.MAX_FILENAME_LENGTH} characters.`);
   }
-  if (!Number.isSafeInteger(input.declaredSize) || input.declaredSize < 1 || input.declaredSize > 500_000_000) {
-    throw new InputValidationError('Declared size must be between 1 and 500,000,000 bytes.');
+  if (!Number.isSafeInteger(input.declaredSize) || input.declaredSize < 1 || input.declaredSize > UPLOAD_POLICY.MAX_SOURCE_SIZE_BYTES) {
+    throw new InputValidationError(`Declared size must be between 1 and ${UPLOAD_POLICY.MAX_SOURCE_SIZE_BYTES} bytes.`);
   }
-  if (input.identityAlgorithm !== 'sha256' || !/^[a-f0-9]{64}$/.test(input.identityDigest)) {
+  if (input.identityAlgorithm !== UPLOAD_IDENTITY_ALGORITHM.SHA256 ||
+    input.identityDigest.length !== UPLOAD_POLICY.SHA256_DIGEST_LENGTH || !/^[a-f0-9]+$/.test(input.identityDigest)) {
     throw new InputValidationError('File identity must be a lowercase SHA-256 digest.');
   }
 }
@@ -176,20 +187,20 @@ export async function createUploadAdmission(
     const videoId = randomUUID();
     const sessionId = randomUUID();
     const sourceKey = `sources/${sessionId}/source`;
-    await transaction('videos').insert({ id: videoId, title: input.title, state: 'UPLOADING', source_key: sourceKey });
+    await transaction('videos').insert({ id: videoId, title: input.title, state: VIDEO_STATE.UPLOADING, source_key: sourceKey });
     await transaction('upload_sessions').insert({
       id: sessionId,
       video_id: videoId,
       create_request_key: input.idempotencyKey,
-      state: 'CREATING',
+      state: UPLOAD_SESSION_STATE.CREATING,
       source_key: sourceKey,
       client_filename: input.filename,
       declared_size: input.declaredSize,
-      part_size: 16_777_216,
+      part_size: UPLOAD_POLICY.PART_SIZE_BYTES,
       identity_algorithm: input.identityAlgorithm,
       identity_digest: input.identityDigest,
       last_activity_at: transaction.raw('clock_timestamp()'),
-      expires_at: transaction.raw("clock_timestamp() + interval '24 hours'"),
+      expires_at: transaction.raw("clock_timestamp() + (? * interval '1 second')", [UPLOAD_POLICY.SESSION_INACTIVITY_SECONDS]),
     });
     await transaction('capacity_tokens')
       .where({ token_number: token.token_number })
@@ -231,10 +242,10 @@ export interface ClaimedJob {
 
 export async function claimNextQueuedJob(
   database: Database,
-  leaseSeconds = 30,
+  leaseSeconds = UPLOAD_POLICY.DEFAULT_EXECUTION_LEASE_SECONDS,
 ): Promise<ClaimedJob | null> {
-  if (!Number.isInteger(leaseSeconds) || leaseSeconds < 1 || leaseSeconds > 300) {
-    throw new InputValidationError('Execution lease must be between 1 and 300 seconds.');
+  if (!Number.isInteger(leaseSeconds) || leaseSeconds < 1 || leaseSeconds > UPLOAD_POLICY.MAX_OPERATION_LEASE_SECONDS) {
+    throw new InputValidationError(`Execution lease must be between 1 and ${UPLOAD_POLICY.MAX_OPERATION_LEASE_SECONDS} seconds.`);
   }
 
   return database.transaction(async (transaction) => {

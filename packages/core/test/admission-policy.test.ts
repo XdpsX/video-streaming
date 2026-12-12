@@ -51,6 +51,7 @@ function createRepository(overrides: Partial<UploadCompletionRepository> = {}): 
     async renewInitialization() { return null; },
     async getSessionRecord() { return existingSession; },
     async getDatabaseNow() { return new Date(); },
+    async recordPartUrlRights() { return null; },
     async heartbeatSession() { return null; },
     async listPartReceipts() { return []; },
     async reconcilePartReceipts() {},

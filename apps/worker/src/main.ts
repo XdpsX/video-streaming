@@ -1,4 +1,4 @@
-import { createUploadRecoveryService } from '@video-streaming/core';
+import { createUploadRecoveryService, UPLOAD_POLICY } from '@video-streaming/core';
 import { createDatabase, createUploadRepository } from '@video-streaming/db';
 import { createStorage } from '@video-streaming/storage';
 import { runUploadRecoveryLoop } from './upload-recovery.js';
@@ -15,7 +15,7 @@ try {
   const recovery = createUploadRecoveryService({ repository, storage });
   process.stdout.write('upload recovery worker started\n');
   await runUploadRecoveryLoop(
-    async () => await recovery.reconcileBatch({ signal: shutdown.signal, batchSize: 5 }),
+    async () => await recovery.reconcileBatch({ signal: shutdown.signal, batchSize: UPLOAD_POLICY.RECOVERY_BATCH_SIZE }),
     shutdown.signal,
     (error) => {
       process.stderr.write(`upload recovery batch failed: ${String(error)}\n`);

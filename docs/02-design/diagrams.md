@@ -1,12 +1,12 @@
-# System diagrams / Sơ đồ hệ thống
+# System diagrams / SÃ†Â¡ Ã„â€˜Ã¡Â»â€œ hÃ¡Â»â€¡ thÃ¡Â»â€˜ng
 
-**Status / Trạng thái:** PostgreSQL claim/migration-rollback corrections and the initial upload/resume slices passed their recorded local checks and review gates. Completion code persists ownership, verifies the assembled source and atomically queues one job. The worker now has bounded `CREATING`/`COMPLETING` recovery code with passing unit tests, but PostgreSQL/SeaweedFS and process-restart acceptance are pending. Expiration is withheld until storage revocation is proven. Job processing and playback remain later work. See [database correction evidence](../05-implementation/experiments/database-admission-corrections.md), [recovery evidence](../05-implementation/experiments/upload-recovery.md), [storage evidence](../05-implementation/experiments/local-runtime-and-storage.md), [initial upload evidence](../05-implementation/experiments/upload-initial-upload.md), [resume evidence](../05-implementation/experiments/upload-resume.md) and [completion evidence](../05-implementation/experiments/upload-completion.md). One shared Mermaid source for EN/VI docs. Use a Markdown viewer with Mermaid support. Labels use English to keep diagrams compact; explanations below are Vietnamese with English terms.
+**Status / TrÃ¡ÂºÂ¡ng thÃƒÂ¡i:** PostgreSQL claim/migration-rollback corrections and the initial upload/resume slices passed their recorded local checks and review gates. Completion persists ownership, verifies the assembled source and atomically queues one job. The worker recovers `CREATING`/`COMPLETING`, expires abandoned uploads through persisted revocation phases, and sweeps all `EXPIRED` sessions for late multipart artifacts. Earlier PostgreSQL race, SeaweedFS in-flight PUT/abort and child-process restart checks passed; current recovery corrections pass core/worker 25/25, typecheck and lint, while database and storage reruns await configured local services. The deferred browser acceptance remains pending. Job processing and playback remain later work. See [database correction evidence](../05-implementation/experiments/database-admission-corrections.md), [recovery evidence](../05-implementation/experiments/upload-recovery.md), [storage evidence](../05-implementation/experiments/local-runtime-and-storage.md), [initial upload evidence](../05-implementation/experiments/upload-initial-upload.md), [resume evidence](../05-implementation/experiments/upload-resume.md) and [completion evidence](../05-implementation/experiments/upload-completion.md). One shared Mermaid source for EN/VI docs. Use a Markdown viewer with Mermaid support. Labels use English to keep diagrams compact; explanations below are Vietnamese with English terms.
 
-[Design](system-design.md) · [Thiết kế](system-design.vi.md) · [Data/state model](data-and-states.md) · [API](api-contract.md) · [Current implementation handoff](../05-implementation/implementation-handoff.md).
+[Design](system-design.md) Ã‚Â· [ThiÃ¡ÂºÂ¿t kÃ¡ÂºÂ¿](system-design.vi.md) Ã‚Â· [Data/state model](data-and-states.md) Ã‚Â· [API](api-contract.md) Ã‚Â· [Current implementation handoff](../05-implementation/implementation-handoff.md).
 
 ## 1. Local architecture and runtime boundaries
 
-Đọc từ browser: metadata qua API; byte upload đi thẳng storage; playback đi qua đường đọc kiểm tra publication. Bốn service runtime; FFmpeg là process con của worker, không phải service thứ năm. Các cổng công bố ra host chỉ bind loopback.
+Ã„ÂÃ¡Â»Âc tÃ¡Â»Â« browser: metadata qua API; byte upload Ã„â€˜i thÃ¡ÂºÂ³ng storage; playback Ã„â€˜i qua Ã„â€˜Ã†Â°Ã¡Â»Âng Ã„â€˜Ã¡Â»Âc kiÃ¡Â»Æ’m tra publication. BÃ¡Â»â€˜n service runtime; FFmpeg lÃƒÂ  process con cÃ¡Â»Â§a worker, khÃƒÂ´ng phÃ¡ÂºÂ£i service thÃ¡Â»Â© nÃ„Æ’m. CÃƒÂ¡c cÃ¡Â»â€¢ng cÃƒÂ´ng bÃ¡Â»â€˜ ra host chÃ¡Â»â€° bind loopback.
 
 ```mermaid
 flowchart LR
@@ -22,8 +22,8 @@ flowchart LR
         scratch["Attempt scratch space"]
         api -->|"Transactions and status"| db
         api -->|"Multipart control and published-media reads"| storage
-        worker -->|"Scan and claim upload recovery"| db
-        worker -->|"Reconcile multipart and source"| storage
+        worker -->|"Scan and claim upload recovery and expiration"| db
+        worker -->|"Reconcile multipart, source and revocation"| storage
         worker -.->|"Future media execution"| encoder
         encoder --> scratch
         db --- dbVolume
@@ -36,7 +36,7 @@ flowchart LR
 
 ## 2. Upload, resume and cross-system completion
 
-Request key giúp tìm lại cùng phiên khi mất phản hồi. Resume đối chiếu storage thay vì tin bộ nhớ browser. API/coordination task là vai trò logic; công việc complete có thể tiếp tục sau khi tab đóng. Database commit và storage complete không phải cùng transaction.
+Request key giÃƒÂºp tÃƒÂ¬m lÃ¡ÂºÂ¡i cÃƒÂ¹ng phiÃƒÂªn khi mÃ¡ÂºÂ¥t phÃ¡ÂºÂ£n hÃ¡Â»â€œi. Resume Ã„â€˜Ã¡Â»â€˜i chiÃ¡ÂºÂ¿u storage thay vÃƒÂ¬ tin bÃ¡Â»â„¢ nhÃ¡Â»â€º browser. API/coordination task lÃƒÂ  vai trÃƒÂ² logic; cÃƒÂ´ng viÃ¡Â»â€¡c complete cÃƒÂ³ thÃ¡Â»Æ’ tiÃ¡ÂºÂ¿p tÃ¡Â»Â¥c sau khi tab Ã„â€˜ÃƒÂ³ng. Database commit vÃƒÂ  storage complete khÃƒÂ´ng phÃ¡ÂºÂ£i cÃƒÂ¹ng transaction.
 
 ```mermaid
 sequenceDiagram
@@ -99,7 +99,7 @@ sequenceDiagram
 
 ## 3. Worker ownership, retry and publication
 
-Một job có thể chạy nhiều lần nhưng chỉ một bộ output được công bố. Heartbeat chạy song song với process media, không đợi FFmpeg kết thúc mới gia hạn. Lease hết hạn không chứng minh process cũ đã chết; dừng/reap là điều kiện trước khi thử lại.
+MÃ¡Â»â„¢t job cÃƒÂ³ thÃ¡Â»Æ’ chÃ¡ÂºÂ¡y nhiÃ¡Â»Âu lÃ¡ÂºÂ§n nhÃ†Â°ng chÃ¡Â»â€° mÃ¡Â»â„¢t bÃ¡Â»â„¢ output Ã„â€˜Ã†Â°Ã¡Â»Â£c cÃƒÂ´ng bÃ¡Â»â€˜. Heartbeat chÃ¡ÂºÂ¡y song song vÃ¡Â»â€ºi process media, khÃƒÂ´ng Ã„â€˜Ã¡Â»Â£i FFmpeg kÃ¡ÂºÂ¿t thÃƒÂºc mÃ¡Â»â€ºi gia hÃ¡ÂºÂ¡n. Lease hÃ¡ÂºÂ¿t hÃ¡ÂºÂ¡n khÃƒÂ´ng chÃ¡Â»Â©ng minh process cÃ…Â© Ã„â€˜ÃƒÂ£ chÃ¡ÂºÂ¿t; dÃ¡Â»Â«ng/reap lÃƒÂ  Ã„â€˜iÃ¡Â»Âu kiÃ¡Â»â€¡n trÃ†Â°Ã¡Â»â€ºc khi thÃ¡Â»Â­ lÃ¡ÂºÂ¡i.
 
 ```mermaid
 sequenceDiagram
@@ -136,11 +136,11 @@ sequenceDiagram
     end
 ```
 
-Nếu worker bị SIGKILL và không thể gửi lệnh dừng, init/container lifecycle phải thu hồi process con; recovery phải xác minh trước khi chạy tiếp. Worker cũ không còn owner token hợp lệ không được publish. Job điều phối thất bại do database outage phải fail closed, không đoán đã ghi thành công.
+NÃ¡ÂºÂ¿u worker bÃ¡Â»â€¹ SIGKILL vÃƒÂ  khÃƒÂ´ng thÃ¡Â»Æ’ gÃ¡Â»Â­i lÃ¡Â»â€¡nh dÃ¡Â»Â«ng, init/container lifecycle phÃ¡ÂºÂ£i thu hÃ¡Â»â€œi process con; recovery phÃ¡ÂºÂ£i xÃƒÂ¡c minh trÃ†Â°Ã¡Â»â€ºc khi chÃ¡ÂºÂ¡y tiÃ¡ÂºÂ¿p. Worker cÃ…Â© khÃƒÂ´ng cÃƒÂ²n owner token hÃ¡Â»Â£p lÃ¡Â»â€¡ khÃƒÂ´ng Ã„â€˜Ã†Â°Ã¡Â»Â£c publish. Job Ã„â€˜iÃ¡Â»Âu phÃ¡Â»â€˜i thÃ¡ÂºÂ¥t bÃ¡ÂºÂ¡i do database outage phÃ¡ÂºÂ£i fail closed, khÃƒÂ´ng Ã„â€˜oÃƒÂ¡n Ã„â€˜ÃƒÂ£ ghi thÃƒÂ nh cÃƒÂ´ng.
 
 ## 4. Video state seen by the user
 
-Video là trạng thái tổng hợp. PROCESSING bao gồm kiểm tra nội dung, chuyển mã, chuyển output và chờ retry; `stage` giải thích chi tiết. QUEUED chưa bảo đảm nội dung hợp lệ.
+Video lÃƒÂ  trÃ¡ÂºÂ¡ng thÃƒÂ¡i tÃ¡Â»â€¢ng hÃ¡Â»Â£p. PROCESSING bao gÃ¡Â»â€œm kiÃ¡Â»Æ’m tra nÃ¡Â»â„¢i dung, chuyÃ¡Â»Æ’n mÃƒÂ£, chuyÃ¡Â»Æ’n output vÃƒÂ  chÃ¡Â»Â retry; `stage` giÃ¡ÂºÂ£i thÃƒÂ­ch chi tiÃ¡ÂºÂ¿t. QUEUED chÃ†Â°a bÃ¡ÂºÂ£o Ã„â€˜Ã¡ÂºÂ£m nÃ¡Â»â„¢i dung hÃ¡Â»Â£p lÃ¡Â»â€¡.
 
 ```mermaid
 stateDiagram-v2
@@ -158,7 +158,7 @@ stateDiagram-v2
 
 ## 5. Upload completion versus expiration
 
-Hai bên phải tranh quyền bằng cập nhật có điều kiện. Phiên COMPLETING không bị cleanup abort chỉ vì hoạt động upload cuối đã cũ. Recovery giữ bằng chứng rồi đối chiếu storage khi kết quả của thao tác trước chưa rõ.
+Hai bÃƒÂªn phÃ¡ÂºÂ£i tranh quyÃ¡Â»Ân bÃ¡ÂºÂ±ng cÃ¡ÂºÂ­p nhÃ¡ÂºÂ­t cÃƒÂ³ Ã„â€˜iÃ¡Â»Âu kiÃ¡Â»â€¡n. PhiÃƒÂªn COMPLETING khÃƒÂ´ng bÃ¡Â»â€¹ cleanup abort chÃ¡Â»â€° vÃƒÂ¬ hoÃ¡ÂºÂ¡t Ã„â€˜Ã¡Â»â„¢ng upload cuÃ¡Â»â€˜i Ã„â€˜ÃƒÂ£ cÃ…Â©. Recovery giÃ¡Â»Â¯ bÃ¡ÂºÂ±ng chÃ¡Â»Â©ng rÃ¡Â»â€œi Ã„â€˜Ã¡Â»â€˜i chiÃ¡ÂºÂ¿u storage khi kÃ¡ÂºÂ¿t quÃ¡ÂºÂ£ cÃ¡Â»Â§a thao tÃƒÂ¡c trÃ†Â°Ã¡Â»â€ºc chÃ†Â°a rÃƒÂµ.
 
 ```mermaid
 stateDiagram-v2
@@ -177,11 +177,11 @@ stateDiagram-v2
     FAILED --> [*]
 ```
 
-Owner tokens/leases cho thao tác hoàn tất và thu hồi được ghi bền vững, kể cả khi bên xử lý bị tắt. Loop UPLOADING chỉ hợp lệ khi phiên chưa hết hạn; heartbeat muộn không hồi sinh phiên.
+Owner tokens/leases cho thao tÃƒÂ¡c hoÃƒÂ n tÃ¡ÂºÂ¥t vÃƒÂ  thu hÃ¡Â»â€œi Ã„â€˜Ã†Â°Ã¡Â»Â£c ghi bÃ¡Â»Ân vÃ¡Â»Â¯ng, kÃ¡Â»Æ’ cÃ¡ÂºÂ£ khi bÃƒÂªn xÃ¡Â»Â­ lÃƒÂ½ bÃ¡Â»â€¹ tÃ¡ÂºÂ¯t. Initializer gia hÃ¡ÂºÂ¡n quyÃ¡Â»Ân ngay trÃ†Â°Ã¡Â»â€ºc multipart create; session EXPIRED chÃ†Â°a attach upload ID vÃ¡ÂºÂ«n Ã„â€˜Ã†Â°Ã¡Â»Â£c worker quÃƒÂ©t Ã„â€˜Ã¡Â»Æ’ thu hÃ¡Â»â€œi artifact multipart Ã„â€˜Ã¡ÂºÂ¿n muÃ¡Â»â„¢n mÃƒÂ  khÃƒÂ´ng Ã„â€˜Ã¡Â»Â¥ng reservation Ã„â€˜ÃƒÂ£ trÃ¡ÂºÂ£. Loop UPLOADING chÃ¡Â»â€° hÃ¡Â»Â£p lÃ¡Â»â€¡ khi phiÃƒÂªn chÃ†Â°a hÃ¡ÂºÂ¿t hÃ¡ÂºÂ¡n; heartbeat muÃ¡Â»â„¢n khÃƒÂ´ng hÃ¡Â»â€œi sinh phiÃƒÂªn.
 
 ## 6. Durable job state and the execution slot
 
-RETRY_WAIT giữ slot để không đẩy retry trở lại 5 chỗ chờ đã đầy. Attempt mới tăng bộ đếm; tối đa 3 lần tổng cộng. Token cũ không được thay đổi job/publication.
+RETRY_WAIT giÃ¡Â»Â¯ slot Ã„â€˜Ã¡Â»Æ’ khÃƒÂ´ng Ã„â€˜Ã¡ÂºÂ©y retry trÃ¡Â»Å¸ lÃ¡ÂºÂ¡i 5 chÃ¡Â»â€” chÃ¡Â»Â Ã„â€˜ÃƒÂ£ Ã„â€˜Ã¡ÂºÂ§y. Attempt mÃ¡Â»â€ºi tÃ„Æ’ng bÃ¡Â»â„¢ Ã„â€˜Ã¡ÂºÂ¿m; tÃ¡Â»â€˜i Ã„â€˜a 3 lÃ¡ÂºÂ§n tÃ¡Â»â€¢ng cÃ¡Â»â„¢ng. Token cÃ…Â© khÃƒÂ´ng Ã„â€˜Ã†Â°Ã¡Â»Â£c thay Ã„â€˜Ã¡Â»â€¢i job/publication.
 
 ```mermaid
 stateDiagram-v2
@@ -198,7 +198,7 @@ stateDiagram-v2
 
 ## 7. PostgreSQL physical schema
 
-ERD dưới đây mô tả migration PostgreSQL hiện có. Một video có một upload session; một job cho mỗi video/processing version; nhiều attempt nhưng tối đa một attempt được video tham chiếu làm output công bố. Năm capacity token là các hàng reservation bền vững; holder session/job được điều phối trong transaction. Một execution slot riêng dành cho job đang chạy. `IDEMPOTENCY_RECORD` giữ fingerprint và ánh xạ request key sang video/session. Claim và rollback migration đã có test hồi quy đạt trên PostgreSQL cô lập và đã qua review độc lập theo [bằng chứng](../05-implementation/experiments/database-admission-corrections.md).
+ERD dÃ†Â°Ã¡Â»â€ºi Ã„â€˜ÃƒÂ¢y mÃƒÂ´ tÃ¡ÂºÂ£ migration PostgreSQL hiÃ¡Â»â€¡n cÃƒÂ³. MÃ¡Â»â„¢t video cÃƒÂ³ mÃ¡Â»â„¢t upload session; mÃ¡Â»â„¢t job cho mÃ¡Â»â€”i video/processing version; nhiÃ¡Â»Âu attempt nhÃ†Â°ng tÃ¡Â»â€˜i Ã„â€˜a mÃ¡Â»â„¢t attempt Ã„â€˜Ã†Â°Ã¡Â»Â£c video tham chiÃ¡ÂºÂ¿u lÃƒÂ m output cÃƒÂ´ng bÃ¡Â»â€˜. NÃ„Æ’m capacity token lÃƒÂ  cÃƒÂ¡c hÃƒÂ ng reservation bÃ¡Â»Ân vÃ¡Â»Â¯ng; holder session/job Ã„â€˜Ã†Â°Ã¡Â»Â£c Ã„â€˜iÃ¡Â»Âu phÃ¡Â»â€˜i trong transaction. MÃ¡Â»â„¢t execution slot riÃƒÂªng dÃƒÂ nh cho job Ã„â€˜ang chÃ¡ÂºÂ¡y. `IDEMPOTENCY_RECORD` giÃ¡Â»Â¯ fingerprint vÃƒÂ  ÃƒÂ¡nh xÃ¡ÂºÂ¡ request key sang video/session. Claim vÃƒÂ  rollback migration Ã„â€˜ÃƒÂ£ cÃƒÂ³ test hÃ¡Â»â€œi quy Ã„â€˜Ã¡ÂºÂ¡t trÃƒÂªn PostgreSQL cÃƒÂ´ lÃ¡ÂºÂ­p vÃƒÂ  Ã„â€˜ÃƒÂ£ qua review Ã„â€˜Ã¡Â»â„¢c lÃ¡ÂºÂ­p theo [bÃ¡ÂºÂ±ng chÃ¡Â»Â©ng](../05-implementation/experiments/database-admission-corrections.md).
 
 ```mermaid
 erDiagram
@@ -270,7 +270,7 @@ erDiagram
 
 ## 8. Code responsibilities and dependency direction
 
-**Implemented upload boundary / Ranh giới upload đã triển khai:** core owns upload contracts and admission/replay/headroom policy; API bootstrap calls `createUploadService` once with repository, storage and capacity adapters, and routes call named service operations. Completion is composed inside that feature service. The DB adapter implements atomic persistence operations. The API maps domain errors to HTTP, and readiness remains a direct infrastructure probe. Worker recovery reuses the same initialization/completion operations; real-service and process-restart acceptance is pending. Expiration and media jobs are not implemented. Dotted arrows show contract conformance, not callbacks or new network hops. See [recovery evidence](../05-implementation/experiments/upload-recovery.md), [conventions EN](code-organization.md), [VI](code-organization.vi.md).
+**Implemented upload boundary / Ranh giÃ¡Â»â€ºi upload Ã„â€˜ÃƒÂ£ triÃ¡Â»Æ’n khai:** core owns upload contracts and admission/replay/headroom policy; API bootstrap calls `createUploadService` once with repository, storage and capacity adapters, and routes call named service operations. Completion is composed inside that feature service. The DB adapter implements atomic persistence operations. The API maps domain errors to HTTP, and readiness remains a direct infrastructure probe. Worker recovery reuses initialization/completion and runs expiration with durable revocation phases. PostgreSQL, SeaweedFS and process-restart checks pass. Media jobs are not implemented. Dotted arrows show contract conformance, not callbacks or new network hops. See [recovery evidence](../05-implementation/experiments/upload-recovery.md), [conventions EN](code-organization.md), [VI](code-organization.vi.md).
 
 ```mermaid
 flowchart TD
@@ -290,8 +290,8 @@ flowchart TD
     controller --> browserAdapters["Validated HTTP, hash and draft adapters"]
 ```
 
-The browser component/hook/operation/transfer split and upload application/adapter boundary are implemented. Adapters supplied to `createUploadService` execute database/storage operations through their ports. Recovery unit tests pass; PostgreSQL candidate/ownership behavior, SeaweedFS reconciliation and process restart remain unverified because the local services are unavailable. Expiration and worker media jobs remain outside the implemented scope. Browser hashing remains a Web Worker, distinct from the backend worker process.
+The browser component/hook/operation/transfer split and upload application/adapter boundary are implemented. Adapters supplied to `createUploadService` execute database/storage operations through their ports. Core/worker tests, PostgreSQL candidate/ownership checks, SeaweedFS reconciliation and child-process restart checks pass. The previously deferred browser acceptance remains open. Browser hashing remains a Web Worker, distinct from the backend worker process.
 
-## Maintenance / Cập nhật
+## Maintenance / CÃ¡ÂºÂ­p nhÃ¡ÂºÂ­t
 
 Update sequence arrows when API/storage ownership changes; update state diagrams with transition guards/tests; update ERD with real migrations and constraint notes. Diagram rendering/syntax checks are distinct from runtime behavior checks. No diagram proves storage, transaction or recovery correctness on its own.

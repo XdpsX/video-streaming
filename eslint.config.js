@@ -10,7 +10,7 @@ export default tseslint.config(
     languageOptions: {
       parserOptions: {
         projectService: {
-          maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 24,
+          maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 26,
           allowDefaultProject: [
             'apps/api/test/*.ts',
             'apps/worker/test/*.ts',
@@ -20,6 +20,7 @@ export default tseslint.config(
             'packages/core/test/*.ts',
             'packages/db/test/*.ts',
             'packages/storage/test/*.ts',
+            'tests/recovery/*.test.ts',
           ],
         },
         tsconfigRootDir: import.meta.dirname,

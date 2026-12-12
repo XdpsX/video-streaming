@@ -1,18 +1,13 @@
-export type UploadSessionState =
-  | 'CREATING'
-  | 'UPLOADING'
-  | 'COMPLETING'
-  | 'COMPLETED'
-  | 'EXPIRING'
-  | 'EXPIRED'
-  | 'FAILED';
+import type { UploadExpirationPhase, UploadIdentityAlgorithm, UploadRecoverableSessionState, UploadRecoveryKind, UploadSessionState, VideoState } from './constants.js';
+
+export type { UploadExpirationPhase, UploadIdentityAlgorithm, UploadRecoverableSessionState, UploadRecoveryKind, UploadSessionState } from './constants.js';
 
 export interface CreateUploadSessionInput {
   idempotencyKey: string;
   title: string;
   filename: string;
   declaredSize: number;
-  identityAlgorithm: 'sha256';
+  identityAlgorithm: UploadIdentityAlgorithm;
   identityDigest: string;
 }
 
@@ -51,6 +46,12 @@ export interface StoredPartReceipt {
   size: number;
 }
 
+export interface PartUrlRightsWindow {
+  expiresAt: Date;
+  now: Date;
+  uploadRightsUntil: Date;
+}
+
 export interface UploadRepository {
   findAdmission(input: CreateUploadSessionInput): Promise<UploadAdmission | null>;
   createAdmission(input: CreateUploadSessionInput): Promise<UploadAdmission>;
@@ -60,6 +61,7 @@ export interface UploadRepository {
   renewInitialization(sessionId: string, operationToken: string, leaseSeconds: number): Promise<{ storageUploadId: string | null } | null>;
   getSessionRecord(sessionId: string): Promise<UploadSessionRecord | null>;
   getDatabaseNow(): Promise<Date>;
+  recordPartUrlRights(sessionId: string, maxLifetimeSeconds: number): Promise<PartUrlRightsWindow | null>;
   heartbeatSession(sessionId: string): Promise<Date | null>;
   listPartReceipts(sessionId: string): Promise<StoredPartReceipt[]>;
   reconcilePartReceipts(sessionId: string, actualParts: StoredPartReceipt[]): Promise<void>;
@@ -85,7 +87,7 @@ export interface VerifiedUploadSource {
 
 export interface VideoStatusRecord {
   videoId: string;
-  state: 'UPLOADING' | 'QUEUED' | 'PROCESSING' | 'READY' | 'FAILED' | 'EXPIRED';
+  state: VideoState;
   attemptCount: number;
   maxAttempts: number;
   canPlay: boolean;
@@ -103,19 +105,42 @@ export interface UploadCompletionRepository extends UploadRepository {
   finalizeCompletion(sessionId: string, operationToken: string, source: VerifiedUploadSource): Promise<boolean>;
 }
 
+export interface ExpirationClaim {
+  sessionId: string;
+  videoId: string;
+  operationToken: string;
+  sourceKey: string;
+  storageUploadId: string | null;
+  expirationPhase: UploadExpirationPhase;
+  uploadRightsUntil: Date | null;
+  expiresAt: Date;
+  terminalCleanup: boolean;
+}
+
 export interface UploadRecoveryCandidate {
   sessionId: string;
-  state: 'CREATING' | 'COMPLETING';
+  state: UploadRecoverableSessionState;
+  kind?: UploadRecoveryKind;
 }
 
 export interface UploadRecoveryRepository extends UploadCompletionRepository {
   listRecoveryCandidates(limit: number): Promise<UploadRecoveryCandidate[]>;
+  claimExpiration(sessionId: string, leaseSeconds: number): Promise<ExpirationClaim | null>;
+  renewExpiration(sessionId: string, operationToken: string, leaseSeconds: number): Promise<boolean>;
+  advanceExpirationPhase(sessionId: string, operationToken: string, phase: UploadExpirationPhase): Promise<boolean>;
+  confirmExpirationSourceDeletable(sessionId: string, operationToken: string): Promise<boolean>;
+  releaseExpirationLease(sessionId: string, operationToken: string): Promise<boolean>;
+  finalizeExpiration(sessionId: string, operationToken: string): Promise<boolean>;
 }
 
 export interface UploadCompletionStoragePort extends UploadStoragePort {
   completeMultipart(input: { bucket: string; key: string; uploadId: string; parts: StoredPartReceipt[]; signal?: AbortSignal }): Promise<void>;
   headSource(input: { bucket: string; key: string; signal?: AbortSignal }): Promise<{ contentLength: number; metadata: Record<string, string> }>;
   readSource(input: { bucket: string; key: string; signal?: AbortSignal }): Promise<AsyncIterable<Uint8Array> & { destroy?: (error?: Error) => void }>;
+}
+
+export interface UploadRecoveryStoragePort extends UploadCompletionStoragePort {
+  deleteSource(input: { bucket: string; key: string; signal?: AbortSignal }): Promise<void>;
 }
 
 export interface UploadCompletionDependencies {
@@ -125,7 +150,7 @@ export interface UploadCompletionDependencies {
 
 export interface UploadRecoveryDependencies {
   repository: UploadRecoveryRepository;
-  storage: UploadCompletionStoragePort;
+  storage: UploadRecoveryStoragePort;
 }
 
 export interface UploadStoragePort {

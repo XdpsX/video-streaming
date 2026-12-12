@@ -1,5 +1,4 @@
-const POLL_INTERVAL_MS = 5_000;
-const FAILURE_BACKOFF_MS = [5_000, 10_000, 20_000, 30_000] as const;
+import { UPLOAD_POLICY } from '@video-streaming/core';
 
 function wait(signal: AbortSignal, milliseconds: number): Promise<void> {
   return new Promise((resolve) => {
@@ -25,13 +24,13 @@ export async function runUploadRecoveryLoop(
 ): Promise<void> {
   let failures = 0;
   while (!signal.aborted) {
-    let delay = POLL_INTERVAL_MS;
+    let delay: number = UPLOAD_POLICY.RECOVERY_POLL_INTERVAL_MS;
     try {
       await reconcileBatch();
       failures = 0;
     } catch (error) {
       reportFailure(error);
-      delay = FAILURE_BACKOFF_MS[Math.min(failures, FAILURE_BACKOFF_MS.length - 1)]!;
+      delay = UPLOAD_POLICY.RECOVERY_FAILURE_BACKOFF_MS[Math.min(failures, UPLOAD_POLICY.RECOVERY_FAILURE_BACKOFF_MS.length - 1)]!;
       failures += 1;
     }
     if (!signal.aborted) await wait(signal, delay);

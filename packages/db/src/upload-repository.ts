@@ -1,10 +1,14 @@
 import {
+  advanceUploadExpirationPhase,
   attachStorageUpload,
   beginUploadCompletion,
   claimUploadCompletion,
+  claimUploadExpiration,
   CapacityFullError,
+  confirmExpirationSourceDeletable,
   createUploadAdmission,
   findUploadAdmission,
+  finalizeUploadExpiration,
   getDatabaseNow,
   getUploadSessionRecord,
   getVideoStatusRecord,
@@ -17,7 +21,10 @@ import {
   listUploadRecoveryCandidates,
   reconcileUploadPartReceipts,
   reconcileUploadCompletionParts,
+  recordPartUrlRights,
+  releaseUploadExpirationLease,
   releaseUploadInitialization,
+  renewUploadExpiration,
   renewUploadInitialization,
   renewUploadCompletion,
   resumeUploadAfterMissingParts,
@@ -31,18 +38,18 @@ import {
   type Database,
 } from './index.js';
 import { UploadDomainError } from '@video-streaming/core';
-import type { UploadRecoveryRepository, UploadSessionState } from '@video-streaming/core';
+import { UPLOAD_ERROR_CODE, UPLOAD_SESSION_STATE, type UploadRecoveryRepository, type UploadSessionState } from '@video-streaming/core';
 
 function mapDatabaseError(error: unknown): never {
   if (error instanceof UploadDomainError) throw error;
-  if (error instanceof InputValidationError) throw new UploadDomainError('INVALID_REQUEST', error.message);
-  if (error instanceof IdempotencyConflictError) throw new UploadDomainError('IDEMPOTENCY_CONFLICT', error.message);
-  if (error instanceof CapacityFullError) throw new UploadDomainError('CAPACITY_FULL', error.message, true);
-  if (error instanceof UploadSessionNotFoundError) throw new UploadDomainError('NOT_FOUND', error.message);
-  if (error instanceof UploadSessionUnavailableError) throw new UploadDomainError('INVALID_STATE', error.message);
-  if (error instanceof UploadSessionExpiredError) throw new UploadDomainError('UPLOAD_EXPIRED', error.message);
-  if (error instanceof UploadSourceIdentityError) throw new UploadDomainError('SOURCE_IDENTITY_MISMATCH', error.message);
-  if (error instanceof UploadPartConflictError) throw new UploadDomainError('INVALID_PART', error.message);
+  if (error instanceof InputValidationError) throw new UploadDomainError(UPLOAD_ERROR_CODE.INVALID_REQUEST, error.message);
+  if (error instanceof IdempotencyConflictError) throw new UploadDomainError(UPLOAD_ERROR_CODE.IDEMPOTENCY_CONFLICT, error.message);
+  if (error instanceof CapacityFullError) throw new UploadDomainError(UPLOAD_ERROR_CODE.CAPACITY_FULL, error.message, true);
+  if (error instanceof UploadSessionNotFoundError) throw new UploadDomainError(UPLOAD_ERROR_CODE.NOT_FOUND, error.message);
+  if (error instanceof UploadSessionUnavailableError) throw new UploadDomainError(UPLOAD_ERROR_CODE.INVALID_STATE, error.message);
+  if (error instanceof UploadSessionExpiredError) throw new UploadDomainError(UPLOAD_ERROR_CODE.UPLOAD_EXPIRED, error.message);
+  if (error instanceof UploadSourceIdentityError) throw new UploadDomainError(UPLOAD_ERROR_CODE.SOURCE_IDENTITY_MISMATCH, error.message);
+  if (error instanceof UploadPartConflictError) throw new UploadDomainError(UPLOAD_ERROR_CODE.INVALID_PART, error.message);
   throw error;
 }
 
@@ -54,7 +61,7 @@ async function mapped<T>(operation: () => Promise<T>): Promise<T> {
   }
 }
 
-const sessionStates = new Set<UploadSessionState>(['CREATING', 'UPLOADING', 'COMPLETING', 'COMPLETED', 'EXPIRING', 'EXPIRED', 'FAILED']);
+const sessionStates = new Set<UploadSessionState>(Object.values(UPLOAD_SESSION_STATE));
 
 export function createUploadRepository(database: Database): UploadRecoveryRepository {
   return {
@@ -90,8 +97,29 @@ export function createUploadRepository(database: Database): UploadRecoveryReposi
     async getDatabaseNow() {
       return mapped(async () => await getDatabaseNow(database));
     },
+    async recordPartUrlRights(sessionId, maxLifetimeSeconds) {
+      return mapped(async () => await recordPartUrlRights(database, sessionId, maxLifetimeSeconds));
+    },
     async listRecoveryCandidates(limit) {
       return mapped(async () => await listUploadRecoveryCandidates(database, limit));
+    },
+    async claimExpiration(sessionId, leaseSeconds) {
+      return mapped(async () => await claimUploadExpiration(database, sessionId, leaseSeconds));
+    },
+    async renewExpiration(sessionId, operationToken, leaseSeconds) {
+      return mapped(async () => await renewUploadExpiration(database, sessionId, operationToken, leaseSeconds));
+    },
+    async advanceExpirationPhase(sessionId, operationToken, phase) {
+      return mapped(async () => await advanceUploadExpirationPhase(database, sessionId, operationToken, phase));
+    },
+    async confirmExpirationSourceDeletable(sessionId, operationToken) {
+      return mapped(async () => await confirmExpirationSourceDeletable(database, sessionId, operationToken));
+    },
+    async releaseExpirationLease(sessionId, operationToken) {
+      return mapped(async () => await releaseUploadExpirationLease(database, sessionId, operationToken));
+    },
+    async finalizeExpiration(sessionId, operationToken) {
+      return mapped(async () => await finalizeUploadExpiration(database, sessionId, operationToken));
     },
     async heartbeatSession(sessionId) {
       return mapped(async () => await heartbeatUploadSession(database, sessionId));

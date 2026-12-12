@@ -2,11 +2,12 @@ import { statfs } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
+import { DEFAULT_API_PORT } from './constants.js';
 import { createUploadService } from '@video-streaming/core';
 import { createDatabase, createUploadRepository } from '@video-streaming/db';
 import { createStorage } from '@video-streaming/storage';
 
-const port = Number(process.env.API_PORT ?? 3000);
+const port = Number(process.env.API_PORT ?? DEFAULT_API_PORT);
 const database = createDatabase();
 const storage = createStorage();
 const repository = createUploadRepository(database);

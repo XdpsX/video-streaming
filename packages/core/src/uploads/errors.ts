@@ -1,14 +1,6 @@
-export type UploadErrorCode =
-  | 'NOT_FOUND'
-  | 'INVALID_STATE'
-  | 'UPLOAD_EXPIRED'
-  | 'INVALID_PART'
-  | 'CAPACITY_FULL'
-  | 'IDEMPOTENCY_CONFLICT'
-  | 'INVALID_REQUEST'
-  | 'STORAGE_UNAVAILABLE'
-  | 'PARTS_INCOMPLETE'
-  | 'SOURCE_IDENTITY_MISMATCH';
+import type { UploadErrorCode } from './constants.js';
+
+export type { UploadErrorCode } from './constants.js';
 
 export class UploadDomainError extends Error {
   constructor(
