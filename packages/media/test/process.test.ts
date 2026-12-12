@@ -74,14 +74,13 @@ async function withLinuxChild(
     promise,
     deadline.then(() => { throw new Error('Linux child-process test exceeded its real-time deadline'); }),
   ]);
-  let pid = 0;
   try {
     await beforeDeadline(Promise.race([
       ready,
       child.then(() => { throw new Error('child exited before ready'); }, (error: Error) => { throw error; }),
     ]));
-    pid = childHandle?.pid ?? 0;
-    assert.ok(pid > 0, 'ready child PID must be visible under /proc');
+    const pid = childHandle?.pid ?? 0;
+    assert.ok(pid > 0, 'ready child PID must be available from its process handle');
     await beforeDeadline(run(child, pid, beforeDeadline));
   } finally {
     childHandle?.kill('SIGKILL');

@@ -27,4 +27,14 @@ export default tseslint.config(
       },
     },
   },
+  {
+    files: ['packages/media/test/**/*.ts'],
+    languageOptions: {
+      parserOptions: {
+        // Media tests belong to their test project as this suite grows.
+        projectService: false,
+        project: './packages/media/tsconfig.test.json',
+      },
+    },
+  },
 );

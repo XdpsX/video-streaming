@@ -12,10 +12,12 @@
     "apps/web",
     "packages/core",
     "packages/db",
+    "packages/media",
     "packages/storage",
     "tools/storage-spike"
   ],
   "scripts": {
+    "test:media": "npm run test --workspace @video-streaming/media",
     "build": "npm run build --workspaces --if-present",
     "test:upload-cleanup": "node --import tsx --test tests/e2e/storage-cleanup.test.ts",
     "test:upload-browser": "npm run test:upload-cleanup && node --env-file-if-exists=.env node_modules/@playwright/test/cli.js test --config=playwright.upload.config.ts",
@@ -26,7 +28,7 @@
     "dev:worker": "npm run dev --workspace apps/worker",
     "dev:web": "npm run dev --workspace apps/web",
     "spike:storage": "node --env-file-if-exists=.env tools/storage-spike/server.mjs",
-    "typecheck:tests": "tsc -p apps/api/tsconfig.test.json && tsc -p apps/worker/tsconfig.test.json && tsc -p apps/web/tsconfig.test.json && tsc -p packages/core/tsconfig.test.json && tsc -p packages/db/tsconfig.test.json && tsc -p packages/storage/tsconfig.test.json && tsc -p tsconfig.test.json"
+    "typecheck:tests": "tsc -p apps/api/tsconfig.test.json && tsc -p apps/worker/tsconfig.test.json && tsc -p apps/web/tsconfig.test.json && tsc -p packages/core/tsconfig.test.json && tsc -p packages/db/tsconfig.test.json && tsc -p packages/media/tsconfig.test.json && tsc -p packages/storage/tsconfig.test.json && tsc -p tsconfig.test.json"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

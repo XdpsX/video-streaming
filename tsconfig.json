@@ -5,6 +5,7 @@
     { "path": "./apps/worker" },
     { "path": "./packages/core" },
     { "path": "./packages/db" },
+    { "path": "./packages/media" },
     { "path": "./packages/storage" },
     { "path": "./apps/web/tsconfig.build.json" }
   ]

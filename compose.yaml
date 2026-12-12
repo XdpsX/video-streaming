@@ -29,7 +29,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    command: ["npm", "run", "dev:worker"]
+    init: true
+    command: ["sh", "infra/worker-entrypoint.sh", "node", "apps/worker/dist/main.js"]
+    volumes:
+      - worker_guard:/run/media
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-video_streaming}:${POSTGRES_PASSWORD:-local-postgres-change-me}@postgres:5432/${POSTGRES_DB:-video_streaming}
       S3_INTERNAL_ENDPOINT: http://storage:8333
@@ -75,6 +78,8 @@ services:
       - ./infra/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
 
 volumes:
+  worker_guard:
+    name: video-streaming-worker-guard
   postgres_data:
     name: video-streaming-postgres-data
   seaweed_data:

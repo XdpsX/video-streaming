@@ -93,6 +93,28 @@ Open `http://localhost:3100` in Chrome and:
 
 The server page prints no presigned URLs. Experiment data uses the `m0-storage-spike/` key prefix in the project bucket. Browser CORS and ETag visibility are acceptance checks: an SDK-side success alone is insufficient.
 
+## Media package and tool checks
+
+Compose runs the compiled worker under init. Rebuild with `docker compose up -d --build worker` after source changes. Exit 75 means another worker or media child holds the shared lock. Wait for the old container to stop and retry startup. Never unlink the lock file or replace its volume to force entry. Host `npm run dev:worker` has no such guard and is for upload recovery only. See the [isolated supervision checks](experiments/media-job-runner.md#worker-process-lifetime).
+
+From the repository root, build the workspace before importing `@video-streaming/media`. The package exports the asynchronous process utility and `inspectLocalMedia`, which accepts one local file path plus its caller-owned workspace. Local inspection resolves symlinks before containment checks and runs both tools with network protocols disabled.
+
+```powershell
+npm.cmd ci
+npm.cmd run build
+npm.cmd run test:media
+node scripts/generate-media-fixtures.mjs .tmp/media-fixtures
+node --import tsx --input-type=module -e "import { inspectLocalMedia } from '@video-streaming/media'; console.log(await inspectLocalMedia(process.argv[1], { workspace: process.argv[2] }));" .tmp/media-fixtures/valid-av.mp4 .tmp/media-fixtures
+docker build -t video-streaming-media-check .
+docker run --rm --network none video-streaming-media-check npm run test:media
+docker run --rm --network none video-streaming-media-check ffmpeg -version
+docker run --rm --network none video-streaming-media-check ffprobe -version
+```
+
+The image uses Node 24.22.1 with the base digest recorded in `Dockerfile`, Debian package `ffmpeg=7:5.1.9-0+deb12u1` and the archive sources in `infra/debian.sources` fixed at `20261211T000000Z`. Use `docker build --no-cache --progress plain -t video-streaming-media-check .` to verify a fresh dependency installation and workspace build. The snapshot sources retain Debian keyring signature verification and scope Release-expiry handling to the frozen entries. Changing dependency versions requires updating the snapshot and tool pin together. Fixture generation writes only to the requested directory; use a dedicated temporary directory and remove it only after retaining any evidence needed for review.
+
+Building downloads dependencies; the Linux test commands run with networking disabled and create no service containers or data volumes. Windows skips the two Linux signal tests. If restricted execution reports `uv_os_get_passwd returned ENOMEM` from tsx, rerun the original command through the permitted elevated execution path or use the Linux image. Keep an unsuccessful invocation recorded alongside its successful rerun. [Media evidence](experiments/media-job-runner.md).
+
 ## Stop
 
 ```powershell

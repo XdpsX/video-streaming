@@ -25,7 +25,10 @@ export function runMediaProcess(command: string, args: string[], options: MediaP
   if (options.signal?.aborted) return Promise.reject(new DOMException('Media process cancelled', 'AbortError'));
 
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
+    // Compose opens fd 3 before starting Node. Keep the same flock alive even
+    // if the worker is killed before its media child leaves the PID namespace.
+    const guard = process.env.MEDIA_WORKER_LOCK === '1' ? 3 : 'ignore';
+    const child = spawn(command, args, { shell: false, stdio: ['ignore', 'pipe', 'pipe', guard] });
     let tail = Buffer.alloc(0);
     let output = Buffer.alloc(0);
     let failure: Error | undefined;
@@ -43,11 +46,11 @@ export function runMediaProcess(command: string, args: string[], options: MediaP
       stop(error);
     }, options.timeoutMs);
     options.signal?.addEventListener('abort', onAbort, { once: true });
-    child.stderr.on('data', (chunk: Buffer) => {
+    child.stderr!.on('data', (chunk: Buffer) => {
       tail = Buffer.concat([tail, chunk]).subarray(-options.stderrLimit || undefined);
       if (options.stderrLimit === 0) tail = Buffer.alloc(0);
     });
-    child.stdout.on('data', (chunk: Buffer) => {
+    child.stdout!.on('data', (chunk: Buffer) => {
       if (failure) return;
       if (output.length + chunk.length > options.stdoutLimit) {
         const error = new Error('Media process stdout exceeded its limit');

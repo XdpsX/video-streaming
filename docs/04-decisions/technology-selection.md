@@ -13,6 +13,7 @@ These exact pins were selected from supported stable release lines and written i
 | Component | Initial pin |
 |---|---|
 | Node | `24.22.1` (`node:24.22.1-bookworm-slim`) |
+| FFmpeg / ffprobe | Debian Bookworm package `ffmpeg=7:5.1.9-0+deb12u1` for both tools |
 | PostgreSQL | `postgres:18.6` |
 | SeaweedFS | `chrislusf/seaweedfs:4.55` |
 | Express | `5.3.0` |
@@ -26,6 +27,10 @@ These exact pins were selected from supported stable release lines and written i
 | Incremental browser SHA-256 | `js-sha256` `1.0.0` |
 
 `package-lock.json` is the exact transitive dependency record. See the [local runbook](../05-implementation/runbook.md) and [experiment](../05-implementation/experiments/local-runtime-and-storage.md) for commands and verification boundaries.
+
+The shared API/worker Dockerfile pins the Node image to digest `sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c` and installs both media tools from the same Debian package. This reuses the existing Bookworm runtime and its packaged H.264/AAC support. `infra/debian.sources` fixes the Debian and Debian Security archive indexes at `20261211T000000Z`, including Bookworm updates, so package resolution uses retained indexes and package files. The pinned base fixes packages already installed in the image. Builds require archive and npm registry access. [Debian package](https://packages.debian.org/bookworm/ffmpeg), [FFmpeg distribution guidance](https://ffmpeg.org/download.html), [Debian Snapshot](https://snapshot.debian.org/).
+
+The base image has no system CA bundle, so apt uses HTTP with Debian Release signatures and package hashes verified through `debian-archive-keyring.gpg`. `Check-Valid-Until: no` applies only to the two frozen source entries because archived Release metadata expires. Signature verification remains enabled. Update the snapshot timestamp, tool pin and recorded evidence together when deliberately refreshing media dependencies. [Snapshot apt instructions](https://snapshot.debian.org/#usage).
 
 ### Database library pins
 

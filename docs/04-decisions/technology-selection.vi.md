@@ -13,6 +13,7 @@ Các pin chính xác dưới đây đã được ghi vào manifest/lockfile theo
 | Thành phần | Pin ban đầu |
 |---|---|
 | Node | `24.22.1` (`node:24.22.1-bookworm-slim`) |
+| FFmpeg / ffprobe | Cùng package Debian Bookworm `ffmpeg=7:5.1.9-0+deb12u1` |
 | PostgreSQL | `postgres:18.6` |
 | SeaweedFS | `chrislusf/seaweedfs:4.55` |
 | Express | `5.3.0` |
@@ -26,6 +27,10 @@ Các pin chính xác dưới đây đã được ghi vào manifest/lockfile theo
 | Incremental browser SHA-256 | `js-sha256` `1.0.0` |
 
 `package-lock.json` ghi đầy đủ dependency bắc cầu. Xem [runbook local](../05-implementation/runbook.md) và [báo cáo thực nghiệm](../05-implementation/experiments/local-runtime-and-storage.md) để biết lệnh và giới hạn kiểm chứng.
+
+Dockerfile chung của API/worker pin image Node bằng digest `sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c` và cài cả hai media tool từ cùng package Debian. Lựa chọn này tái sử dụng runtime Bookworm hiện có cùng hỗ trợ H.264/AAC đóng gói sẵn. `infra/debian.sources` cố định index archive Debian và Debian Security tại `20261211T000000Z`, bao gồm Bookworm updates, để phân giải package từ index và file đã lưu trữ. Base image đã pin cố định các package có sẵn. Build cần truy cập archive và npm registry. [Package Debian](https://packages.debian.org/bookworm/ffmpeg), [hướng dẫn phân phối FFmpeg](https://ffmpeg.org/download.html), [Debian Snapshot](https://snapshot.debian.org/).
+
+Base image chưa có CA bundle hệ thống, nên apt dùng HTTP với chữ ký Release và hash package được kiểm chứng qua `debian-archive-keyring.gpg`. `Check-Valid-Until: no` chỉ áp dụng cho hai source đã đóng băng vì metadata Release lưu trữ hết hạn theo thời gian. Kiểm tra chữ ký vẫn bật. Khi chủ động cập nhật dependency media, cập nhật cùng timestamp snapshot, pin tool và evidence. [Hướng dẫn apt snapshot](https://snapshot.debian.org/#usage).
 
 ### Pin thư viện database
 
