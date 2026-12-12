@@ -85,6 +85,20 @@ On 2026-12-12, the core and worker loader suites passed 25/25 with a temporary p
 
 ## Learner notes and next checks
 
+### Acceptance rerun with unavailable services (2026-12-12)
+
+`docker compose ps` could not access `//./pipe/docker_engine` (Access is denied). TCP checks to PostgreSQL `127.0.0.1:5433` and SeaweedFS `127.0.0.1:8334` failed. The unmodified test commands first failed before test startup because Node 24.22.1 reported `uv_os_get_passwd returned ENOMEM`; reruns used a temporary Node preload overriding only `os.userInfo` for tsx's temporary directory naming.
+
+With that workaround, `npm.cmd run test:upload-recovery` passed core 22/22, then its database stage passed 1/15 and failed 14 connections with `ECONNREFUSED 127.0.0.1:5433`; the chained worker stage did not run. The combined `node --env-file-if-exists=.env --import tsx --test tests/recovery/upload-restart.test.ts apps/api/test/upload-process-restart.test.ts` could not exercise restart or revocation: PostgreSQL and SeaweedFS connections were refused. The API restart test also reported a teardown `TypeError` reading `destroy` after database setup failed; this fixture failure remains to be investigated. These results do not replace the earlier successful runtime evidence or establish acceptance of the latest corrections.
+
+`npm.cmd run test:upload-browser` with the same workaround passed its cleanup regressions 2/2, then PostgreSQL setup reported `ECONNREFUSED 127.0.0.1:5433`. The command remained running and was interrupted; browser acceptance is incomplete.
+
+### Rerun with services available (2026-12-12)
+
+Both loopback ports responded after the services were started. Docker CLI still reported access denied to its configuration and named pipe in this execution environment; this does not imply the services were stopped. `npm.cmd run build` passed. With the temporary tsx username preload described above, the combined real SeaweedFS revocation and worker restart command passed 5/5. `npm.cmd run test:upload-recovery` initially failed one PostgreSQL test because its fixture attempted six simultaneous waiting reservations. The fixture now creates its expired session first and releases its reservation, matching the terminal state. The rerun passed core 22/22, PostgreSQL 15/15 and worker 3/3. This also confirms the earlier teardown error did not occur with successful setup, but does not fix that failure path.
+
+The browser command passed cleanup checks 2/2, started four browser cases and reported all four failed immediately; it remained running during teardown and was interrupted before the detailed failure report. Browser acceptance and the precise failure cause remain open.
+
 `CREATING` and `COMPLETING` already have durable intent and token-guarded operations. The worker only finds eligible rows and hands them to those same operations; it does not invent a second initialization or completion algorithm. The database index supports scanning lease-eligible rows, and the worker storage endpoint in Compose uses the internal service DNS name.
 
 Recovery now has unit, PostgreSQL, SeaweedFS and child-process evidence. The restart test uses test-owned storage keys and a UUID schema; it kills the worker while abort is held at a local proxy, expires the persisted lease through PostgreSQL after confirming the process is dead, then starts a replacement. Next run the previously deferred `npm run test:upload-browser` acceptance with cleanup regressions first. Keep browser acceptance open until that command passes.

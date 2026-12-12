@@ -40,12 +40,18 @@ function input(key: string) {
 test('candidate discovery keeps expired sessions eligible for late artifact cleanup even when a replacement upload is attached', async () => {
   const sessions: Array<{ sessionId: string; videoId: string; requestKey: string }> = [];
   try {
-    for (const state of ['CREATING', 'CREATING', 'CREATING', 'COMPLETING', 'COMPLETING', 'EXPIRED']) {
+    for (const state of ['EXPIRED', 'CREATING', 'CREATING', 'CREATING', 'COMPLETING', 'COMPLETING']) {
       const requestKey = `recovery-candidate-${randomUUID()}`;
       const admitted = await createUploadAdmission(database, input(requestKey));
       sessions.push({ ...admitted, requestKey });
       await database('upload_sessions').where({ id: admitted.sessionId }).update({ state });
+      if (state === 'EXPIRED') {
+        // A terminal session has already released its waiting reservation.
+        await database('capacity_tokens').where({ holder_type: 'session', holder_id: admitted.sessionId })
+          .update({ holder_type: null, holder_id: null, reserved_at: null });
+      }
     }
+    sessions.push(sessions.shift()!);
     await database('upload_sessions').where({ id: sessions[5]!.sessionId }).update({ storage_upload_id: 'initializer-b-upload' });
     await database('upload_sessions').where({ id: sessions[1]!.sessionId }).update({
       operation_token: randomUUID(),
