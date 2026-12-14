@@ -1,5 +1,7 @@
 # Implementation progress
 
+Latest media runner checks (2026-12-14): Linux PostgreSQL/SeaweedFS integration and concurrent upload recovery passed 5/5; worker test typecheck and focused lint passed. Integrated kill/restart with a live media child remains open, so section 4 is not accepted. [Evidence](experiments/media-source-runner.md#linux-integration-and-concurrent-upload-recovery-2026-12-14).
+
 | Area | Status | Evidence / next action |
 |---|---|---|
 | Local environment and storage | Accepted | [Runbook](runbook.md) · [Storage experiment](experiments/local-runtime-and-storage.md) |
@@ -45,4 +47,16 @@ Timeline duration P1 closed on 2026-12-13. Duration now spans the earliest timel
 
 Worker process supervision on 2026-12-13 passed 3/3 isolated Compose cases and a direct container crash/replacement check. Linux media passed 21/21. Root build, typecheck, lint and Compose configuration validation passed. PostgreSQL job ownership and retry are next. [Runtime evidence](experiments/media-job-runner.md#worker-process-lifetime).
 
+Processing ownership and retries on 2026-12-13 passed PostgreSQL 19/19 and worker 7/7, build, typecheck and lint. The storage-to-inspection runner remains next. [Checks and limits](experiments/media-job-runner.md#processing-ownership-and-retries).
+
+The media source runner is implemented through the encoder callback. Pinned Linux PostgreSQL/SeaweedFS integration passed 1/1, with real source download and inspection, heartbeat, cancellation, integrity failures and cleanup. Host build/typecheck/lint passed. Integrated kill/restart and concurrent upload recovery remain open before closing runner acceptance. [Evidence](experiments/media-source-runner.md).
+
 Update this page with status and links only. Store actual commands, output, fixtures, environment, limitations and learner explanation in the corresponding experiment report. Do not label unrun or blocked checks as passed.
+
+Independent review of failure outcomes on 2026-12-14 found no new issues. PostgreSQL failure/heartbeat tests passed 10/10, two post-commit acknowledgement experiments passed, and worker typecheck/lint passed. SeaweedFS/Linux and image build were not rerun in this review. [Evidence](experiments/media-source-runner.md#independent-failure-outcome-review-2026-12-14).
+
+Runner failure investigation on 2026-12-14 reproduced a PostgreSQL reporting defect: a failure-persistence exception masked the original media error. The correction now reports original/persistence/reconciliation errors with job and attempt IDs and a machine-readable transition outcome. PostgreSQL failure suite passes 6/6; Linux PostgreSQL/SeaweedFS suite including guarded restart and concurrent upload recovery passes 7/7 with no skips. Worker test typecheck and lint pass. The historical intermittent failure's exact cause remains unconfirmed. [Evidence](experiments/media-source-runner.md#failure-outcome-reporting-correction-2026-12-14).
+
+Guarded runner kill/restart on 2026-12-14 passed twice in the Linux PostgreSQL/SeaweedFS integration suite, 5/5 each time. The old child blocks startup after lease expiry, and its verified exit permits the same job to run as attempt 2 with a new token. Stale writes are rejected. Changed-test typecheck and lint pass. Section 4 is verified through the encoder handoff. HLS/publication and playable recovery remain next. [Evidence](experiments/media-source-runner.md#guarded-runner-kill-and-takeover-2026-12-14).
+
+Runner error review corrections on 2026-12-14 passed PostgreSQL failure regressions 4/4 and worker tests 7/7. Media codes are retained, configuration errors are terminal and cleanup cannot mask processing failure. [Evidence](experiments/media-source-runner.md#error-classification-and-cleanup-correction-2026-12-14). Later integrated kill/restart and concurrent recovery passed as recorded above.

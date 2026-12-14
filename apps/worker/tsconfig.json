@@ -13,6 +13,7 @@
     "types": ["node"]
   },
   "references": [
+    { "path": "../../packages/media" },
     { "path": "../../packages/core" },
     { "path": "../../packages/db" },
     { "path": "../../packages/storage" }

@@ -13,16 +13,24 @@ export default tseslint.config(
           maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 26,
           allowDefaultProject: [
             'apps/api/test/*.ts',
-            'apps/worker/test/*.ts',
             'apps/web/test/*.ts',
             'apps/web/vite.config.ts',
             'playwright.upload.config.ts',
             'packages/core/test/*.ts',
-            'packages/db/test/*.ts',
             'packages/storage/test/*.ts',
             'tests/recovery/*.test.ts',
           ],
         },
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+  },
+  {
+    files: ['packages/db/test/**/*.ts', 'apps/worker/test/**/*.ts'],
+    languageOptions: {
+      parserOptions: {
+        projectService: false,
+        project: ['./packages/db/tsconfig.test.json', './apps/worker/tsconfig.test.json'],
         tsconfigRootDir: import.meta.dirname,
       },
     },

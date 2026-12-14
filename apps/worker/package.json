@@ -6,9 +6,11 @@
     "build": "tsc -b",
     "dev": "tsx watch src/main.ts",
     "start": "node dist/main.js",
-    "test": "node --env-file-if-exists=../../.env --import tsx --test test/*.test.ts"
+    "test": "node --env-file-if-exists=../../.env --import tsx --test test/processing-lease.test.ts test/upload-recovery.test.ts",
+    "test:media": "node --env-file-if-exists=../../.env --import tsx --test test/media-job-runner.test.ts test/media-failure.test.ts"
   },
   "dependencies": {
+    "@video-streaming/media": "*",
     "@video-streaming/core": "*",
     "@video-streaming/db": "*",
     "@video-streaming/storage": "*"

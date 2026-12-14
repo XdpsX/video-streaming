@@ -99,6 +99,14 @@ Heartbeat/part reports extend only still-valid UPLOADING sessions under an atomi
 
 ### Jobs and attempts
 
+The runner persists every MediaInspectionError code unchanged. MEDIA_TIMEOUT, MEDIA_TOOL_SIGNAL and MEDIA_CANCELLED may retry. Other media errors, including unavailable tools and malformed tool output, are terminal until their cause is corrected. Workspace cleanup failure is reported separately with its path. It preserves an existing processing error and its classification. If cleanup is the only failure, the runner reports that failure through the interruption/retry path.
+
+The test-invoked worker runner checks completed-upload size and SHA-256 while streaming the source into a private attempt directory. Inspection and the encoder callback run under heartbeat ownership. The callback must finish child cleanup before settling. The runner removes only its directory and retains the source. Integrity/input errors are terminal. The default upload-recovery worker does not yet call this runner.
+
+The runner reports processing failures with `ProcessingFailureOutcomeError`, carrying the original processing error, job/attempt IDs, failure code and transition disposition. `FAILED` and `RETRY_WAIT` mean the guarded database transition was confirmed; `NOT_APPLIED` means the ownership-guarded operation returned no transition. If recording throws, the runner reconciles by attempt ID. A matching persisted state/error code is reported as confirmed; otherwise the disposition is `UNCERTAIN`, with the recording error, snapshot and any reconciliation error retained. An uncertain result never releases the slot or starts more work. Reconcile the same attempt before deciding what happened.
+
+PostgreSQL serializes processing transitions on slot 1, then locks the job and its current attempt. Renewal and failure require matching identities, RUNNING states and live deadlines. The slot copies the job deadline without a JavaScript timestamp conversion. RETRY_WAIT clears ownership on the job but retains the old slot token as a reservation only. Expired execution is recorded as ABANDONED after the caller verifies termination. Retry requires the stopped attempt ID and a due schedule. Allocate an attempt UUID before claiming so a lost response can be reconciled by reading that UUID and renewing before work. These operations and the heartbeat helper are available independently of the upload recovery loop.
+
 | From | To | Condition |
 |---|---|---|
 | QUEUED | RUNNING | Acquire execution slot; create attempt/token and increment attempt count |

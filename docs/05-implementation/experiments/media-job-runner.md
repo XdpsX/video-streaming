@@ -326,6 +326,24 @@ try {
 
 ```
 
+## Processing ownership and retries
+
+On 2026-12-13 the initial PostgreSQL regression failed because two calls to clock_timestamp() gave the job and slot different deadlines. The slot now copies the stored job value. The isolated schema tests compare timestamps inside PostgreSQL at full precision.
+
+```powershell
+npm.cmd run test --workspace @video-streaming/db --workspace @video-streaming/worker
+npm.cmd run test --workspace @video-streaming/db
+npm.cmd run build
+npm.cmd run typecheck
+npm.cmd run lint
+```
+
+The combined run passed 18 database and 7 worker tests. After adding a rollback check and synchronizing two distinct PostgreSQL backend PIDs before claim, the DB rerun passed 19/19. Root checks passed, as did focused typecheck and lint on the final DB tests. Tests create and remove UUID schemas using DB_HOST_URL or DATABASE_URL.
+
+The tests discard claim responses and rediscover attempts by preallocated UUID. They check the 5 and 20 second schedules against database timestamps, then move the test deadlines into the past. Two claimers obtain a single retry. A different job remains queued, the old token cannot renew or report failure, and the third failed attempt releases the slot. An invalid video state rolls back terminal changes. Heartbeat and recovery compete before and after forced lease expiry. Worker tests use controlled timers to verify cancellation on refusal, disconnection or a stalled renewal, including waiting for cleanup.
+
+Lost acknowledgements are modeled by discarding results, without cutting a socket during COMMIT. The runtime must verify process termination before supplying a stopped attempt ID. The worker tests exercise cooperative cancellation separately from the Linux FFmpeg checks below. No storage download, automatic takeover or publication is enabled.
+
 ## Worker process lifetime
 
 On 2026-12-13 the isolated Compose suite used PostgreSQL 18.6 and a real-time FFmpeg color source. Before forwarding the lock descriptor, killing Node left FFmpeg alive and the competing startup returned 0 instead of 75. With descriptor 3 inherited, all three cases passed. SIGTERM and terminating the fixture's PostgreSQL backend aborted the media operation and the child PID disappeared before replacement. For SIGKILL the test kept the namespace alive and stopped FFmpeg with SIGSTOP. A competing startup returned 75 until the test killed the orphan and init reaped it. A separate crash run placed Node directly under container init. It printed the FFmpeg PID, exited abnormally and a fresh container acquired the lock without manual child cleanup.

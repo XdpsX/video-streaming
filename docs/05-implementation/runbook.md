@@ -97,6 +97,8 @@ The server page prints no presigned URLs. Experiment data uses the `m0-storage-s
 
 Compose runs the compiled worker under init. Rebuild with `docker compose up -d --build worker` after source changes. Exit 75 means another worker or media child holds the shared lock. Wait for the old container to stop and retry startup. Never unlink the lock file or replace its volume to force entry. Host `npm run dev:worker` has no such guard and is for upload recovery only. See the [isolated supervision checks](experiments/media-job-runner.md#worker-process-lifetime).
 
+Run `npm run test --workspace @video-streaming/db --workspace @video-streaming/worker` after building with a local PostgreSQL URL in DB_HOST_URL or DATABASE_URL. The DB tests need schema creation privileges. [Processing ownership checks](experiments/media-job-runner.md#processing-ownership-and-retries) use isolated schemas. The default worker still only runs upload recovery.
+
 From the repository root, build the workspace before importing `@video-streaming/media`. The package exports the asynchronous process utility and `inspectLocalMedia`, which accepts one local file path plus its caller-owned workspace. Local inspection resolves symlinks before containment checks and runs both tools with network protocols disabled.
 
 ```powershell
@@ -131,3 +133,5 @@ This stops services and keeps the named PostgreSQL and SeaweedFS volumes. Do not
 - The uploaded object survived a SeaweedFS restart and was then removed by its scoped spike cleanup.
 
 See [the storage experiment record](experiments/local-runtime-and-storage.md) for the exact outputs. Measure resource use against the 16 GB target during later capacity work.
+
+Run the worker test:media suite on Linux with PostgreSQL, SeaweedFS, ffmpeg and ffprobe available. The expanded suite also needs init to reap killed workers' children and a writable /run/media for the guard. Use the Docker command in [guarded runner restart evidence](experiments/media-source-runner.md#guarded-runner-kill-and-takeover-2026-12-14). It tests source inspection and restart through the encoder callback.

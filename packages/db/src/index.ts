@@ -47,6 +47,7 @@ export {
 } from './upload-expiration.js';
 
 export type Database = Knex;
+export * from './processing-jobs.js';
 
 export function createDatabase(connectionString = process.env.DATABASE_URL): Database {
   if (!connectionString) throw new Error('DATABASE_URL is required.');
@@ -242,7 +243,8 @@ export interface ClaimedJob {
 
 export async function claimNextQueuedJob(
   database: Database,
-  leaseSeconds = UPLOAD_POLICY.DEFAULT_EXECUTION_LEASE_SECONDS,
+  leaseSeconds: number = UPLOAD_POLICY.DEFAULT_EXECUTION_LEASE_SECONDS,
+  attemptId: string = randomUUID(),
 ): Promise<ClaimedJob | null> {
   if (!Number.isInteger(leaseSeconds) || leaseSeconds < 1 || leaseSeconds > UPLOAD_POLICY.MAX_OPERATION_LEASE_SECONDS) {
     throw new InputValidationError(`Execution lease must be between 1 and ${UPLOAD_POLICY.MAX_OPERATION_LEASE_SECONDS} seconds.`);
@@ -264,7 +266,6 @@ export async function claimNextQueuedJob(
     if (!job) return null;
 
     const attemptNumber = Number(job.attempt_count) + 1;
-    const attemptId = randomUUID();
     const ownerToken = randomUUID();
     await transaction('processing_attempts').insert({
       id: attemptId,
@@ -290,7 +291,7 @@ export async function claimNextQueuedJob(
     const changedSlot = await transaction('execution_slots').where({ slot_number: 1, job_id: null }).update({
       job_id: job.id,
       owner_token: ownerToken,
-      lease_until: transaction.raw('clock_timestamp() + (? * interval \'1 second\')', [leaseSeconds]),
+      lease_until: transaction('jobs').select('lease_until').where({ id: job.id }),
       updated_at: transaction.raw('clock_timestamp()'),
     });
     const releasedReservation = await transaction('capacity_tokens')
